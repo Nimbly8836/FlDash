@@ -147,6 +147,13 @@ rules:
         errors = []
         unexpected_hosts = []
         font_cdn = 'https://fonts.gstatic.com/s/'
+        # A server streaming without a reader may take a while to acknowledge
+        # CLOSE. Check the browser socket state, not the peer's FIN timing.
+        page.add_init_script('''window.testSockets = new Set();
+          window.WebSocket = class extends WebSocket {
+            constructor(...args) { super(...args); window.testSockets.add(this);
+              this.addEventListener('close', () => window.testSockets.delete(this)); }
+          };''')
         downloaded_fonts = set()
         page.on('response', lambda r: downloaded_fonts.add(r.url) if r.ok and r.url.startswith(font_cdn) else None)
 
@@ -181,8 +188,20 @@ rules:
             semantics(page)
             expect(button('未连接', exact=True)).to_be_visible()
             button('未连接', exact=True).click()
-            page.get_by_label('Secret', exact=True).fill(SECRET)
+            secret_field = page.get_by_label('Secret', exact=True)
+            secret_field.click()
+            # Clicking Flutter's semantics input moves focus to its editable input.
+            focused = page.locator('input[aria-label="Secret"]:focus')
+            focused.press_sequentially(SECRET, delay=15)
+            expect(focused).to_have_value(SECRET)
             button('保存并连接', exact=True).click()
+            expect(button('已连接', exact=True)).to_be_visible()
+            assert page.title() == 'FlDash'
+            # Exercise DOM visibility events without relying on headless window focus.
+            page.evaluate("Object.defineProperty(document, 'hidden', {configurable:true, value:true}); document.dispatchEvent(new Event('visibilitychange'))")
+            expect(button('等待实时数据', exact=True)).to_be_visible()
+            page.wait_for_function('Array.from(window.testSockets).every(s => s.readyState >= WebSocket.CLOSING)')
+            page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
             expect(button('已连接', exact=True)).to_be_visible()
             mutation('PATCH', 'configs', button('直连模式', exact=True).click)
             assert api('configs')['mode'] == 'direct'
@@ -221,12 +240,22 @@ rules:
             page.reload()
             semantics(page)
             expect(button('已连接', exact=True)).to_be_visible()
+            page.set_viewport_size({'width': 1200, 'height': 1700})
             nav('设置')
             button('延迟测试 URL').click()
             page.get_by_role('textbox').fill(f'{fixture}/ping')
             button('保存', exact=True).click()
             mutation('PATCH', 'configs', page.get_by_role('switch', name='IPv6').click)
             assert api('configs')['ipv6'] is False
+            button('代理监听端口').click()
+            button('HTTP 端口').click()
+            page.get_by_label('监听端口', exact=True).fill('65536')
+            expect(button('应用', exact=True)).to_be_disabled()
+            http_port = free_port()
+            page.get_by_label('监听端口', exact=True).fill(str(http_port))
+            mutation('PATCH', 'configs', button('应用', exact=True).click)
+            assert api('configs')['port'] == http_port
+            page.set_viewport_size({'width': 1200, 'height': 850})
             nav('代理')
             groups_tab = page.get_by_role('tab', name='策略组', exact=True)
             provider_tab = page.get_by_role('tab', name='代理提供者')
@@ -266,6 +295,9 @@ rules:
             button('暂停日志').click()
             button('恢复日志').click()
             nav('连接')
+            button('排序：默认').click()
+            page.get_by_role('menuitemcheckbox', name='下载速度').or_(page.get_by_role('menuitem', name='下载速度')).click()
+            expect(button('排序：下载速度')).to_be_visible()
             # Keep one real request open through the local proxy so the UI can close it.
             with socket.create_connection(('127.0.0.1', proxy_port), timeout=5) as client:
                 client.sendall(f'GET {fixture}/hold HTTP/1.1\r\nHost: 127.0.0.1:{site.server_port}\r\n\r\n'.encode())

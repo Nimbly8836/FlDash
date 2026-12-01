@@ -1,109 +1,163 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:prism_ui/icons/icons.dart' as prism;
 
 import '../state.dart';
+import '../ui/icons/app_glyphs.dart';
 
-/// Shares the same selected controller (including its Secret) as Settings.
+/// One saved profile list for the desktop sidebar and the compact mobile header.
 class ControllerSwitcher extends ConsumerWidget {
   const ControllerSwitcher({
     super.key,
     required this.manage,
     this.compact = false,
   });
-
   final VoidCallback manage;
   final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profiles = ref.watch(controllersProvider);
-    final current = profiles.entries[profiles.selected];
-    return PopupMenuButton<int>(
-      tooltip: '切换后端',
-      onSelected: (value) {
-        if (value < 0) {
-          manage();
-        } else if (value != profiles.selected) {
-          ref.read(controllersProvider.notifier).select(value);
-        }
-      },
-      itemBuilder: (_) => [
-        for (final (i, entry) in profiles.entries.indexed)
-          PopupMenuItem(
-            value: i,
-            child: Row(
-              spacing: 8,
-              children: [
-                SizedBox(
-                  width: 20,
-                  child: i == profiles.selected
-                      ? const Icon(Icons.check, size: 18)
-                      : null,
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        entry.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Text(
-                        entry.address,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+    final entry = profiles.entries[profiles.selected];
+    final scheme = prism.Theme.of(context).colorScheme;
+    final active = ref.watch(onlineClientProvider) != null;
+    final mark = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Image.network(
+          Uri.base.resolve('favicon.png').toString(),
+          width: 28,
+          height: 28,
+          excludeFromSemantics: true,
+        ),
+        Positioned(
+          bottom: -1,
+          right: -1,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: active ? scheme.primary : scheme.outline,
+              border: Border.all(width: 2, color: scheme.surface),
             ),
+            child: const SizedBox.square(dimension: 10),
           ),
-        const PopupMenuDivider(),
-        const PopupMenuItem(value: -1, child: Text('管理后端…')),
+        ),
       ],
-      child: compact
-          ? const SizedBox.square(
-              dimension: 44,
-              child: Icon(Icons.dns_outlined),
-            )
-          : LayoutBuilder(
-              builder: (context, size) => size.maxWidth < 155
-                  ? const Center(child: Icon(Icons.dns_outlined))
-                  : Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Row(
-                        spacing: 8,
-                        children: [
-                          const Icon(Icons.dns_outlined, size: 20),
-                          Expanded(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  current.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.labelLarge,
-                                ),
-                                Text(
-                                  current.address,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
+    );
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 4, vertical: 4),
+      child: PopupMenuButton<int>(
+        tooltip: '切换后端',
+        shape: prism.AppShape.all(18),
+        color: prism.SurfaceLevel.card.colorOf(scheme),
+        onSelected: (index) {
+          if (index == -1) {
+            manage();
+          } else if (index != profiles.selected) {
+            ref.read(controllersProvider.notifier).select(index);
+          }
+        },
+        itemBuilder: (_) => [
+          for (final (i, item) in profiles.entries.indexed)
+            PopupMenuItem(
+              value: i,
+              child: Row(
+                spacing: 10,
+                children: [
+                  prism.GlyphIcon(
+                    i == profiles.selected
+                        ? AppGlyphs.checkCircle
+                        : AppGlyphs.link,
+                    size: 18,
+                    color: i == profiles.selected
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant,
+                  ),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: prism.AppTextStyle.subheadline.of(
+                            context,
+                            emphasized: true,
                           ),
-                          const Icon(Icons.unfold_more, size: 18),
-                        ],
-                      ),
+                        ),
+                        Text(
+                          item.address,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: prism.AppTextStyle.caption1
+                              .of(context)
+                              .copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
                     ),
+                  ),
+                ],
+              ),
             ),
+          const PopupMenuDivider(),
+          const PopupMenuItem(value: -1, child: Text('管理后端…')),
+        ],
+        child: compact
+            ? SizedBox.square(dimension: 44, child: Center(child: mark))
+            : LayoutBuilder(
+                builder: (context, constraints) => DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: prism.SurfaceLevel.card.colorOf(scheme),
+                    shape: prism.AppShape.all(16),
+                  ),
+                  child: constraints.maxWidth < 150
+                      ? Center(child: mark)
+                      : Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Row(
+                            spacing: 8,
+                            children: [
+                              mark,
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      entry.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: prism.AppTextStyle.subheadline.of(
+                                        context,
+                                        emphasized: true,
+                                      ),
+                                    ),
+                                    Text(
+                                      entry.address,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: prism.AppTextStyle.caption1
+                                          .of(context)
+                                          .copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const prism.GlyphIcon(
+                                AppGlyphs.chevronDown,
+                                size: 14,
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
+              ),
+      ),
     );
   }
 }

@@ -70,7 +70,7 @@ class _FlDashState extends State<FlDash> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'FlClash Dashboard',
+    title: 'FlDash',
     localizationsDelegates: const [DashboardLocalizations.delegate],
     debugShowCheckedModeBanner: false,
     themeMode: _mode,

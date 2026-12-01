@@ -419,6 +419,45 @@ class _UrlDialogState extends State<_UrlDialog> {
   );
 }
 
+class _PortDialog extends StatefulWidget {
+  const _PortDialog(this.label, this.port);
+  final String label;
+  final int port;
+  @override
+  State<_PortDialog> createState() => _PortDialogState();
+}
+
+class _PortDialogState extends State<_PortDialog> {
+  late int? port = widget.port;
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('${widget.label} 端口'),
+    content: TextFormField(
+      initialValue: widget.port.toString(),
+      keyboardType: TextInputType.number,
+      decoration: InputDecoration(
+        labelText: '监听端口',
+        helperText: '0 表示关闭此监听器',
+        errorText: port == null ? '请输入 0–65535 的整数' : null,
+      ),
+      onChanged: (v) => setState(() {
+        final n = int.tryParse(v.trim());
+        port = n != null && n >= 0 && n <= 65535 ? n : null;
+      }),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(
+        onPressed: port == null ? null : () => Navigator.pop(context, port),
+        child: const Text('应用'),
+      ),
+    ],
+  );
+}
+
 class _CoreConfig extends ConsumerStatefulWidget {
   const _CoreConfig();
   @override
@@ -471,6 +510,8 @@ class _CoreConfigState extends ConsumerState<_CoreConfig> {
         for (final (key, label) in const [
           ('allow-lan', 'Allow LAN'),
           ('ipv6', 'IPv6'),
+          ('tcp-concurrent', 'TCP 并发连接'),
+          ('sniffing', '协议嗅探'),
         ])
           if (data[key] case final bool enabled)
             SwitchListTile(
@@ -478,6 +519,40 @@ class _CoreConfigState extends ConsumerState<_CoreConfig> {
               value: enabled,
               onChanged: _pending ? null : (v) => _update(key, v),
             ),
+        if (data['find-process-mode'] is String)
+          _option(data, '进程匹配', 'find-process-mode', const [
+            'off',
+            'strict',
+            'always',
+          ]),
+        ExpansionTile(
+          title: const Text('代理监听端口'),
+          subtitle: const Text('0 表示关闭，不影响 Controller 地址'),
+          children: [
+            for (final (key, label) in const [
+              ('mixed-port', 'Mixed'),
+              ('port', 'HTTP'),
+              ('socks-port', 'SOCKS'),
+              ('redir-port', 'Redir'),
+              ('tproxy-port', 'TProxy'),
+            ])
+              if (data[key] case final int port)
+                ListTile(
+                  title: Text('$label 端口'),
+                  trailing: Text('$port'),
+                  enabled: !_pending,
+                  onTap: () async {
+                    final result = await showDialog<int>(
+                      context: context,
+                      builder: (_) => _PortDialog(label, port),
+                    );
+                    if (mounted && result != null && result != port) {
+                      await _update(key, result);
+                    }
+                  },
+                ),
+          ],
+        ),
         const ListTile(
           dense: true,
           subtitle: Text('修改作用于当前内核运行状态，不会编辑本地配置文件。'),

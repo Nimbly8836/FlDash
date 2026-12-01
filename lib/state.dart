@@ -5,6 +5,7 @@ import 'package:http/browser_client.dart';
 import 'package:web/web.dart' as web;
 
 import 'api/mihomo.dart';
+import 'api/visible_stream.dart';
 
 class Controller {
   const Controller({
@@ -143,25 +144,74 @@ final onlineClientProvider = Provider<Mihomo?>((ref) {
       : null;
 });
 
+extension ForegroundUpdates on Mihomo {
+  Stream<Json?> foregroundUpdates(
+    String path, {
+    Map<String, String> query = const {},
+  }) => whileVisible(
+    () => updates(path, query: query),
+    const web.EventStreamProvider<web.Event>(
+      'visibilitychange',
+    ).forTarget(web.document).map((_) => !web.document.hidden),
+    () => !web.document.hidden,
+  );
+}
+
+// The dashboard needs counts, not every connection's metadata or speed history.
+// Drop the full snapshot after counting, and sample less often than the live list.
+typedef ConnectionSummary = ({
+  int count,
+  int tcp,
+  int udp,
+  num? memory,
+  Traffic totals,
+});
+final summaryProvider = StreamProvider.autoDispose<ConnectionSummary?>((ref) {
+  final api = ref.watch(onlineClientProvider);
+  if (api == null) return const Stream.empty();
+  return api.foregroundUpdates('connections', query: {'interval': '3000'}).map((
+    data,
+  ) {
+    if (data == null) return null;
+    final rows = data['connections'] as List? ?? const [];
+    int tcp = 0, udp = 0;
+    for (final row in rows.whereType<Json>()) {
+      final network = (row['metadata'] as Json?)?['network'];
+      if (network == 'tcp') tcp++;
+      if (network == 'udp') udp++;
+    }
+    return (
+      count: rows.length,
+      tcp: tcp,
+      udp: udp,
+      memory: data['memory'] as num?,
+      totals: (
+        up: number(data['uploadTotal']),
+        down: number(data['downloadTotal']),
+      ),
+    );
+  }).distinct();
+});
+
 final trafficProvider = StreamProvider.autoDispose<TrafficHistory>((ref) {
   final api = ref.watch(onlineClientProvider);
   return api == null
       ? const Stream.empty()
-      : trafficSamples(api.updates('traffic'));
+      : trafficSamples(api.foregroundUpdates('traffic'));
 });
 final connectionProvider = StreamProvider.autoDispose<Connections>((ref) {
   final api = ref.watch(onlineClientProvider);
   return api == null
       ? const Stream.empty()
       : connectionSamples(
-          api.updates('connections', query: {'interval': '1000'}),
+          api.foregroundUpdates('connections', query: {'interval': '1000'}),
         );
 });
 final memoryProvider = StreamProvider.autoDispose<num?>((ref) {
   final api = ref.watch(onlineClientProvider);
   return api == null
       ? const Stream.empty()
-      : api.updates('memory').map((data) => data?['inuse'] as num?);
+      : api.foregroundUpdates('memory').map((data) => data?['inuse'] as num?);
 });
 
 final testUrlProvider = NotifierProvider<TestUrl, String>(TestUrl.new);
@@ -189,19 +239,27 @@ const trafficCapacity = 60;
 Stream<TrafficHistory> trafficSamples(Stream<Json?> stream) async* {
   List<Traffic> samples = [];
   var revision = 0;
+  Traffic? lastTotals;
   await for (final data in stream) {
     Traffic? totals;
     if (data == null) {
       samples = [];
     } else {
-      samples = [
-        ...samples.skip(samples.length == trafficCapacity ? 1 : 0),
-        (up: number(data['up']), down: number(data['down'])),
-      ];
+      final sample = (up: number(data['up']), down: number(data['down']));
       if (data['upTotal'] is num && data['downTotal'] is num) {
         totals = (up: data['upTotal'] as num, down: data['downTotal'] as num);
       }
+      if (samples.length == trafficCapacity &&
+          totals == lastTotals &&
+          samples.every((s) => s == sample)) {
+        continue;
+      }
+      samples = [
+        ...samples.skip(samples.length == trafficCapacity ? 1 : 0),
+        sample,
+      ];
     }
+    lastTotals = totals;
     yield (
       samples: samples,
       revision: ++revision,

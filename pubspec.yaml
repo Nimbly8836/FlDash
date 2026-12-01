@@ -1,7 +1,7 @@
 name: fl_dash
 description: FlClash UI for the Mihomo external controller.
 publish_to: none
-version: 0.1.3+4
+version: 0.1.4+5
 environment:
   sdk: '>=3.10.0 <4.0.0'
   flutter: '>=3.50.1'

@@ -120,7 +120,7 @@ class SpeedCard extends ConsumerWidget {
     final traffics = ref.watch(trafficProvider).value ?? _emptyHistory;
     final totals =
         traffics.totals ??
-        ref.watch(connectionProvider.select((v) => v.value?.totals));
+        ref.watch(summaryProvider.select((v) => v.value?.totals));
     final total = direction.of(totals);
     final current = direction.of(traffics.samples.lastOrNull);
     final peak = traffics.samples.fold<num>(
@@ -208,7 +208,7 @@ class NetworkSpeedCard extends ConsumerWidget {
     final traffics = ref.watch(trafficProvider).value ?? _emptyHistory;
     final total =
         traffics.totals ??
-        ref.watch(connectionProvider.select((v) => v.value?.totals));
+        ref.watch(summaryProvider.select((v) => v.value?.totals));
     final latest = traffics.samples.lastOrNull;
     return DashboardCard(
       semanticLabel: '网络速度',

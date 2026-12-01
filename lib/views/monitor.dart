@@ -18,6 +18,7 @@ class ConnectionsPage extends ConsumerStatefulWidget {
 class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
   String _query = '';
   String? _network;
+  String _sort = '默认';
   final _closing = <String?>{};
 
   Future<void> _close(String? id) async {
@@ -71,6 +72,15 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
             row['chains'],
           ]);
     }).toList();
+    if (_sort != '默认') {
+      num value(Json r) => switch (_sort) {
+        '下载速度' => data?.speeds[r['id']]?.down ?? 0,
+        '上传速度' => data?.speeds[r['id']]?.up ?? 0,
+        '下载流量' => number(r['download']),
+        _ => number(r['upload']),
+      };
+      filtered.sort((a, b) => value(b).compareTo(value(a)));
+    }
     return Column(
       children: [
         Padding(
@@ -95,6 +105,20 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
                 onChanged: (v) => setState(() => _network = v),
               ),
               const Spacer(),
+              PopupMenuButton<String>(
+                tooltip: '排序：$_sort',
+                initialValue: _sort,
+                icon: const Icon(Icons.sort),
+                onSelected: (v) => setState(() => _sort = v),
+                itemBuilder: (_) => [
+                  for (final s in ['默认', '下载速度', '上传速度', '下载流量', '上传流量'])
+                    CheckedPopupMenuItem(
+                      value: s,
+                      checked: s == _sort,
+                      child: Text(s),
+                    ),
+                ],
+              ),
               TextButton.icon(
                 label: const Text('关闭全部'),
                 icon: const Icon(Icons.do_not_disturb_on_outlined),
@@ -338,21 +362,31 @@ class _LogsPageState extends ConsumerState<LogsPage> {
   @override
   void initState() {
     super.initState();
+    _listen();
+  }
+
+  void _listen() {
     final api = ref.read(onlineClientProvider);
-    _subscription = api?.updates('logs', query: {'level': 'debug'}).listen((
-      data,
-    ) {
-      if (!mounted) return;
-      if (data == null) {
-        setState(() => _reconnecting = true);
-      } else if (!_paused) {
-        setState(() {
-          _reconnecting = false;
-          if (_entries.length == 1000) _entries.removeFirst();
-          _entries.add(data);
+    _subscription = api
+        ?.foregroundUpdates('logs', query: {'level': 'debug'})
+        .listen((data) {
+          if (!mounted) return;
+          if (data == null) {
+            setState(() => _reconnecting = true);
+          } else if (!_paused) {
+            setState(() {
+              _reconnecting = false;
+              if (_entries.length == 500) _entries.removeFirst();
+              final message = '${data['payload'] ?? ''}';
+              _entries.add({
+                'type': data['type'],
+                'payload': message.length > 4096
+                    ? '${message.substring(0, 4096)}…'
+                    : message,
+              });
+            });
+          }
         });
-      }
-    });
   }
 
   @override
@@ -369,8 +403,6 @@ class _LogsPageState extends ConsumerState<LogsPage> {
               (_level == null || e['type'] == _level) &&
               matches(_query, [e['payload']]),
         )
-        .toList()
-        .reversed
         .toList();
     return Column(
       children: [
@@ -397,7 +429,15 @@ class _LogsPageState extends ConsumerState<LogsPage> {
               ),
               IconButton(
                 tooltip: _paused ? '恢复日志' : '暂停日志',
-                onPressed: () => setState(() => _paused = !_paused),
+                onPressed: () {
+                  setState(() => _paused = !_paused);
+                  if (_paused) {
+                    unawaited(_subscription?.cancel());
+                    _subscription = null;
+                  } else {
+                    _listen();
+                  }
+                },
                 icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
               ),
               IconButton(
@@ -420,7 +460,7 @@ class _LogsPageState extends ConsumerState<LogsPage> {
                   itemCount: filtered.length,
                   separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (context, index) {
-                    final log = filtered[index];
+                    final log = filtered[filtered.length - 1 - index];
                     return ListTile(
                       dense: true,
                       leading: Text('${log['type'] ?? ''}'.toUpperCase()),

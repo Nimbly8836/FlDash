@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="FlDash">
+  <defs><linearGradient id="tile" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#185de1"/><stop offset="1" stop-color="#173977"/></linearGradient></defs>
+  <rect x="1" y="1" width="62" height="62" rx="17" fill="url(#tile)"/>
+  <path d="M13 49 24 16h28l-3 9H31l-2 6h14l-3 8H26l-3 10Z" fill="#fff"/>
+  <path d="M32 48h13l4-9H36Z" fill="#63e8c4"/>
+</svg>

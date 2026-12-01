@@ -16,13 +16,8 @@ class ConnectionStatsCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final snapshot = ref.watch(connectionProvider).value;
-    final live = snapshot?.live == true;
-    final rows = snapshot?.rows ?? [];
-    final memory = ref.watch(memoryProvider).value ?? snapshot?.memory;
-    int count(String network) => rows
-        .where((r) => (r['metadata'] as Json?)?['network'] == network)
-        .length;
+    final snapshot = ref.watch(summaryProvider).value;
+    final memory = snapshot?.memory ?? ref.watch(memoryProvider).value;
     return DashboardCard(
       onTap: open,
       semanticLabel: '查看活跃连接',
@@ -41,15 +36,15 @@ class ConnectionStatsCard extends ConsumerWidget {
             child: Row(
               children: [
                 for (final (label, n) in [
-                  ('活跃连接', rows.length),
-                  ('TCP', count('tcp')),
-                  ('UDP', count('udp')),
+                  ('活跃连接', snapshot?.count),
+                  ('TCP', snapshot?.tcp),
+                  ('UDP', snapshot?.udp),
                 ])
                   Expanded(
                     child: Column(
                       children: [
                         Text(
-                          live ? dashboardCount(n) : '—',
+                          n == null ? '—' : dashboardCount(n),
                           maxLines: 1,
                           style: DashboardText.figure(
                             context,
