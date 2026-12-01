@@ -42,12 +42,21 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: flclash-dashboard
       - name: Publish dist.zip
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release create "$GITHUB_REF_NAME" dist.zip
-          --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: |
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          args=(--generate-notes)
+          if [[ -f "$notes" ]]; then
+            args=(--notes-file "$notes")
+          fi
+          gh release create "$GITHUB_REF_NAME" dist.zip \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "FlDash $GITHUB_REF_NAME" "${args[@]}"

@@ -4,18 +4,18 @@
 
 ## 用 Mihomo 直接部署
 
-将 `OWNER/REPO` 替换为发布静态包的 GitHub 仓库。建议将控制器绑定到实际需要访问的局域网地址，并设置强 Secret：
+可直接使用 [FlDash 最新 Release](https://github.com/Nimbly8836/FlDash/releases/latest) 提供的静态包。建议将控制器绑定到实际需要访问的局域网地址，并将示例 Secret 换为自己的强密码：
 
 ```yaml
 external-controller: 0.0.0.0:9090
 external-ui: ./ui
-external-ui-url: https://github.com/OWNER/REPO/releases/latest/download/dist.zip
+external-ui-url: https://github.com/Nimbly8836/FlDash/releases/latest/download/dist.zip
 secret: "replace-with-your-own-secret"
 ```
 
 访问 `http://192.168.1.1:9090/ui/`，点击连接状态或 Controller 卡片输入 Secret。`/ui/` 下默认连接当前页面的 Origin。
 
-离线部署时，先把 `dist.zip` 拷贝到 Mihomo 主机，解压到 `external-ui` 指定的目录，确保 `ui/index.html` 存在。UI 自身不需要访问外网；默认测速 URL 需要内核能访问互联网，在「设置 → 延迟测试 URL」可改为内核可达的局域网测试地址。
+离线部署时，先[下载 `dist.zip`](https://github.com/Nimbly8836/FlDash/releases/latest/download/dist.zip)，拷贝到 Mihomo 主机并解压到 `external-ui` 指定的目录，确保 `ui/index.html` 存在。UI 自身不需要访问外网；默认测速 URL 需要内核能访问互联网，在「设置 → 延迟测试 URL」可改为内核可达的局域网测试地址。
 
 > 不要把 HTTP 控制器暴露到公网。HTTP/WS 不会加密 Secret。Dashboard 将已保存的 Secret 保存在当前浏览器的 LocalStorage 中；在共享浏览器上使用后，请删除记录或清除站点数据。
 
@@ -55,7 +55,7 @@ bash scripts/build-web.sh
 
 - `build/web/`：可直接部署的静态目录。
 - `build/dist.zip`：ZIP 根目录直接包含 `index.html`。同一包可以部署到 `/ui/` 或独立静态网站。
-- GitHub Actions 为推送和 PR 构建。推送 `v*` 标签后，工作流会创建 Release 并上传 `dist.zip`；需将项目推送到自己的仓库。
+- [GitHub Actions](https://github.com/Nimbly8836/FlDash/actions/workflows/web.yml) 为推送和 PR 构建。推送 `v*` 标签后，工作流会自动发布 Release 并上传 `dist.zip`。
 
 真实内核验收（另需 Python Playwright、Chromium 和本地 Mihomo 二进制）：
 

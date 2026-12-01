@@ -32,7 +32,7 @@
 ```yaml
 external-controller: 0.0.0.0:9090
 external-ui: ./ui
-external-ui-url: "https://github.com/OWNER/REPO/releases/latest/download/dist.zip"
+external-ui-url: "https://github.com/Nimbly8836/FlDash/releases/latest/download/dist.zip"
 secret: "your-secret"
 ```
 
