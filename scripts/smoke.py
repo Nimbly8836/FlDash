@@ -1,0 +1,245 @@
+"""Browser smoke test against a real Mihomo; requires Playwright and Chromium."""
+
+import json
+import os
+import secrets
+import socket
+import subprocess
+import time
+from contextlib import contextmanager
+from http.client import HTTPConnection
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+
+try:
+    from playwright.sync_api import expect, sync_playwright  # pyright: ignore[reportMissingImports]
+except ImportError as error:
+    raise SystemExit('Install Playwright in the smoke test environment (see README.md).') from error
+
+ROOT = Path(__file__).resolve().parents[1]
+SECRET = f'{secrets.token_hex(12)}+'
+READY = Event()
+RELEASE = Event()
+
+
+class FixtureHost(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=ROOT / 'build', **kwargs)
+
+    def do_GET(self):
+        if self.path not in ('/ping', '/hold', '/nodes.yaml', '/rules.yaml'):
+            return super().do_GET()
+        if self.path == '/hold':
+            READY.set()
+            RELEASE.wait(20)
+        if self.path == '/nodes.yaml':
+            body = b'proxies: [{name: "Provider node", type: http, server: 127.0.0.1, port: 1}]'
+        elif self.path == '/rules.yaml':
+            body = b"payload:\n  - '+.provider.test'\n"
+        else:
+            body = b''
+        self.send_response(200 if body else 204)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
+@contextmanager
+def core(directory, log):
+    binary = os.environ.get('MIHOMO', 'mihomo')
+    process = subprocess.Popen([binary, '-d', directory], stdout=log, stderr=log)
+    try:
+        yield
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+
+
+def await_ui(port):
+    for _ in range(100):
+        conn = HTTPConnection('127.0.0.1', port, timeout=1)
+        try:
+            conn.request('GET', '/ui/')
+            response = conn.getresponse()
+            if response.status == 200 and b'<base href="./">' in response.read():
+                return
+        except OSError:
+            pass
+        finally:
+            conn.close()
+        time.sleep(0.15)
+    raise RuntimeError('Mihomo did not serve the release ZIP under /ui/')
+
+
+def semantics(page):
+    page.locator('flt-semantics-placeholder').evaluate('(element) => element.click()')
+
+
+def test(directory, site, log):
+    port, proxy_port = free_port(), free_port()
+    base = f'http://127.0.0.1:{port}'
+    fixture = f'http://127.0.0.1:{site.server_port}'
+    Path(directory, 'config.yaml').write_text(f'''external-controller: 127.0.0.1:{port}
+external-controller-cors:
+  allow-origins: ["{fixture}"]
+  allow-private-network: true
+external-ui: ./ui
+external-ui-url: {fixture}/dist.zip
+mixed-port: {proxy_port}
+secret: "{SECRET}"
+mode: rule
+log-level: info
+proxy-providers:
+  smoke-nodes:
+    type: http
+    url: {fixture}/nodes.yaml
+    interval: 3600
+    path: ./nodes.yaml
+rule-providers:
+  smoke-rules:
+    type: http
+    behavior: domain
+    url: {fixture}/rules.yaml
+    interval: 3600
+    path: ./rules.yaml
+proxy-groups:
+  - name: 测试策略组
+    type: select
+    proxies: [DIRECT, REJECT]
+rules:
+  - RULE-SET,smoke-rules,测试策略组
+  - DOMAIN,example.test,测试策略组
+  - MATCH,DIRECT
+''')
+
+    def api(path):
+        conn = HTTPConnection('127.0.0.1', port, timeout=4)
+        try:
+            conn.request('GET', f'/{path}', headers={'Authorization': f'Bearer {SECRET}'})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise RuntimeError(f'GET /{path} returned {response.status}')
+            return json.loads(response.read())
+        except (ValueError, OSError) as error:
+            raise RuntimeError(f'Could not read /{path} from Mihomo') from error
+        finally:
+            conn.close()
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get('CHROMIUM'))
+        page = browser.new_page(viewport={'width': 1200, 'height': 850})
+        page.set_default_timeout(8000)
+        errors = []
+        unexpected_hosts = []
+
+        def route_request(route):
+            if route.request.url.startswith((f'{base}/', f'{fixture}/')):
+                return route.continue_()
+            unexpected_hosts.append(route.request.url)
+            return route.abort()
+
+        page.route('**/*', route_request)
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.on('console', lambda message: errors.append(message.text)
+                if message.type == 'error' and 'Failed to load resource' not in message.text else None)
+
+        def button(name, **kwargs):
+            return page.get_by_role('button', name=name, **kwargs)
+
+        def nav(name):
+            button(name, exact=True).click()
+
+        def mutation(method, path, action):
+            with page.expect_response(lambda response: response.request.method == method and response.url.startswith(f'{base}/{path}')) as received:
+                action()
+            assert received.value.ok, f'{method} {path} returned {received.value.status}'
+
+        with core(directory, log):
+            await_ui(port)
+            page.goto(f'{base}/ui/')
+            semantics(page)
+            expect(button('未连接', exact=True)).to_be_visible()
+            button('未连接', exact=True).click()
+            page.get_by_label('Secret', exact=True).fill(SECRET)
+            button('保存并连接', exact=True).click()
+            expect(button('已连接', exact=True)).to_be_visible()
+            # Confirm persistence and exercise the mobile navigation while offline from the Internet.
+            page.reload()
+            semantics(page)
+            page.set_viewport_size({'width': 375, 'height': 800})
+            expect(button('已连接', exact=True)).to_be_visible()
+            nav('规则')
+            expect(page.get_by_role('tabpanel')).to_contain_text('example.test')
+            page.get_by_role('tab', name='Rule Provider').click()
+            mutation('PUT', 'providers/rules/smoke-rules', button('更新 smoke-rules').click)
+            page.set_viewport_size({'width': 1200, 'height': 850})
+            nav('设置')
+            button('延迟测试 URL').click()
+            page.get_by_role('textbox').fill(f'{fixture}/ping')
+            button('保存', exact=True).click()
+            mutation('PATCH', 'configs', page.get_by_role('switch', name='IPv6').click)
+            assert api('configs')['ipv6'] is False
+            nav('代理')
+            mutation('GET', 'proxies/DIRECT/delay', button('DIRECT DIRECT Direct').click)
+            button('测试策略组 测试策略组 Selector').click()
+            mutation('PUT', 'proxies/', button('REJECT REJECT Reject').click)
+            assert api('proxies')['proxies']['测试策略组']['now'] == 'REJECT'
+            mutation('GET', 'group/', button('测试策略组延迟').click)
+            page.get_by_role('tab', name='Proxy Provider').click()
+            mutation('PUT', 'providers/proxies/smoke-nodes', button('更新 smoke-nodes').click)
+
+            nav('日志')
+            button('暂停日志').click()
+            button('恢复日志').click()
+            nav('连接')
+            # Keep one real request open through the local proxy so the UI can close it.
+            with socket.create_connection(('127.0.0.1', proxy_port), timeout=5) as client:
+                client.sendall(f'GET {fixture}/hold HTTP/1.1\r\nHost: 127.0.0.1:{site.server_port}\r\n\r\n'.encode())
+                assert READY.wait(5), 'Proxy request did not reach the fixture'
+                mutation('DELETE', 'connections', button('关闭连接 127.0.0.1:').click)
+                expect(button('关闭全部', exact=True)).to_be_disabled()
+                RELEASE.set()
+
+            # The same app also runs on an independent origin and uses real CORS.
+            other = browser.new_page()
+            other.add_init_script(f'''localStorage.setItem('fldash.controllers', JSON.stringify({{
+                entries: [{{name:'Smoke Core', address:{json.dumps(base)}, secret:{json.dumps(SECRET)}}}], selected:0
+            }}));''')
+            other.route('**/*', route_request)
+            other.goto(f'{fixture}/web/')
+            semantics(other)
+            expect(other.get_by_role('button', name='已连接', exact=True)).to_be_visible()
+            other.close()
+
+        expect(button('等待实时数据', exact=True)).to_be_visible()
+        with core(directory, log):
+            expect(button('已连接', exact=True)).to_be_visible(timeout=20000)
+        browser.close()
+        assert not errors, errors
+        assert not unexpected_hosts, unexpected_hosts
+
+
+if __name__ == '__main__':
+    assert (ROOT / 'build/dist.zip').is_file(), 'Run scripts/build-web.sh first'
+    with TemporaryDirectory() as directory, ThreadingHTTPServer(('127.0.0.1', 0), FixtureHost) as host:
+        Thread(target=host.serve_forever, daemon=True).start()
+        logfile = ROOT / 'build/mihomo-smoke.log'
+        try:
+            with logfile.open('w') as log:
+                test(directory, host, log)
+        finally:
+            RELEASE.set()
+            host.shutdown()
+    print('PASS: Mihomo /ui/ release, offline assets, real REST mutations, WebSocket reconnect, remote CORS')

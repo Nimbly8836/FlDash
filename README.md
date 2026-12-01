@@ -1,0 +1,71 @@
+# FlClash Dashboard
+
+使用 FlClash 原版 Prism UI 的 Mihomo Web Dashboard。Flutter Web 产物是纯静态文件，浏览器直接访问 Mihomo 标准 REST / WebSocket API。不需要额外后端，也不会安装、启动或管理内核。
+
+## 用 Mihomo 直接部署
+
+将 `OWNER/REPO` 替换为发布静态包的 GitHub 仓库。建议将控制器绑定到实际需要访问的局域网地址，并设置强 Secret：
+
+```yaml
+external-controller: 0.0.0.0:9090
+external-ui: ./ui
+external-ui-url: https://github.com/OWNER/REPO/releases/latest/download/dist.zip
+secret: "replace-with-your-own-secret"
+```
+
+访问 `http://192.168.1.1:9090/ui/`，点击连接状态或 Controller 卡片输入 Secret。`/ui/` 下默认连接当前页面的 Origin。
+
+离线部署时，先把 `dist.zip` 拷贝到 Mihomo 主机，解压到 `external-ui` 指定的目录，确保 `ui/index.html` 存在。UI 自身不需要访问外网；默认测速 URL 需要内核能访问互联网，在「设置 → 延迟测试 URL」可改为内核可达的局域网测试地址。
+
+> 不要把 HTTP 控制器暴露到公网。HTTP/WS 不会加密 Secret。Dashboard 将已保存的 Secret 保存在当前浏览器的 LocalStorage 中；在共享浏览器上使用后，请删除记录或清除站点数据。
+
+## 独立部署或连接其他 Controller
+
+将 `dist.zip` 解压至静态网站的根目录或任意子目录，以带尾部 `/` 的 URL 访问。静态服务器只需提供文件，不需要路由回退。进入「设置 → 添加 Controller」输入完整的 `http://` 或 `https://` 地址和 Secret，可保存并切换多个 Controller。
+
+如果 Dashboard 与 Controller 不同源，在 Mihomo 上允许 Dashboard 页面的实际 Origin，例如：
+
+```yaml
+external-controller-cors:
+  allow-origins:
+    - https://dashboard.example.com
+  allow-private-network: true # 浏览器访问局域网 Controller 时按需启用
+```
+
+HTTPS 页面连接远程 Controller 时，Controller 也需要 HTTPS 和浏览器信任的证书；WebSocket 会自动使用 WSS。浏览器可能额外要求本地网络访问权限。无法调整 CORS、TLS 或权限时，优先通过 Mihomo 自己的 `/ui/` 使用。
+
+## 功能
+
+- **仪表盘**：上传/下载速度、累计流量、实时曲线、连接数、内存（内核提供时）、版本和连接状态。
+- **代理**：节点和策略组、支持手动选择的策略组切换、单节点和策略组测速、搜索/排序/协议筛选及 Proxy Provider 更新。
+- **连接**：域名/IP、规则、链路、实时速率和流量、筛选、关闭单条或全部连接。
+- **规则与日志**：规则及 Rule Provider 更新；日志等级和内容筛选、暂停、恢复与清空显示。
+- **设置**：Controller 管理，内核模式、IPv6、Allow LAN、日志等级的运行时配置，以及深浅主题和动态配色。Web 版主题可跟随浏览器的深浅色偏好，但不能直接读取操作系统的壁纸配色。
+
+## 构建与验收
+
+需要 Flutter **3.50.1 stable**、Python 3 和 `zip`。仅构建需要拉取 Flutter 依赖；部署后的运行时资源随产物分发。
+
+```bash
+flutter pub get --enforce-lockfile
+flutter analyze --no-pub
+flutter test --no-pub
+bash scripts/build-web.sh
+```
+
+- `build/web/`：可直接部署的静态目录。
+- `build/dist.zip`：ZIP 根目录直接包含 `index.html`。同一包可以部署到 `/ui/` 或独立静态网站。
+- GitHub Actions 为推送和 PR 构建。推送 `v*` 标签后，工作流会创建 Release 并上传 `dist.zip`；需将项目推送到自己的仓库。
+
+真实内核验收（另需 Python Playwright、Chromium 和本地 Mihomo 二进制）：
+
+```bash
+python -m pip install playwright # 建议在虚拟环境中运行
+python -m playwright install chromium
+MIHOMO=/path/to/mihomo python scripts/smoke.py
+# 可用 CHROMIUM=/path/to/chromium 指定系统 Chromium
+```
+
+测试使用临时目录和回环端口，不改动已有 Mihomo 配置。它让 Mihomo 通过 `external-ui-url` 下载实际 `dist.zip`，用 Chromium 验证同源与跨域连接、桌面与移动布局、Secret 和关键读写操作，并阻断对外网的浏览器资源请求。
+
+实现取舍和上游版本见 [架构分析](docs/architecture.md)，许可证见 [第三方声明](THIRD_PARTY_NOTICES.md)。
