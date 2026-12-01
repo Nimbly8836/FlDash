@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:web/web.dart' as web;
 
 import '../api/mihomo.dart';
 import '../state.dart';
@@ -27,6 +28,9 @@ class SettingsPage extends ConsumerWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
       children: [
+        _section(context, '面板版本与更新'),
+        const _PanelUpdate(),
+        const Divider(),
         _section(context, 'Controller'),
         profiles.entries.indexed
             .map(
@@ -134,6 +138,109 @@ class SettingsPage extends ConsumerWidget {
               ref.read(testUrlProvider.notifier).save(url);
             }
           },
+        ),
+      ],
+    );
+  }
+}
+
+class _PanelUpdate extends ConsumerStatefulWidget {
+  const _PanelUpdate();
+
+  @override
+  ConsumerState<_PanelUpdate> createState() => _PanelUpdateState();
+}
+
+class _PanelUpdateState extends ConsumerState<_PanelUpdate> {
+  static const version = String.fromEnvironment(
+    'FLUTTER_BUILD_NAME',
+    defaultValue: '开发版',
+  );
+  bool _busy = false;
+
+  Future<void> _update(Mihomo api) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('更新 UI？'),
+        content: Text(
+          '将由 ${api.base} 从配置的 external-ui-url 下载并替换面板文件。不会更新 Mihomo 内核，也不会更新独立部署的网站。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('确认更新'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true ||
+        !mounted ||
+        api != ref.read(onlineClientProvider)) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await api.updateUi();
+      if (!mounted) return;
+      final page = Uri.base;
+      final local =
+          page.origin == api.base.origin &&
+          page.path.startsWith(api.endpoint(['ui', '']).path);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            local ? '面板更新完成，刷新后载入新版本。' : 'Controller 的面板已更新，请访问它的 /ui/ 查看。',
+          ),
+          action: local
+              ? SnackBarAction(
+                  label: '刷新页面',
+                  onPressed: () => web.window.location.reload(),
+                )
+              : null,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      final unsupported =
+          error is MihomoException && [404, 405].contains(error.status);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            unsupported
+                ? '此 Controller 不支持更新 UI，可手动解压 dist.zip。'
+                : '更新 UI 失败：$error',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final api = ref.watch(onlineClientProvider);
+    return Column(
+      children: [
+        const ListTile(title: Text('FlDash 面板版本'), trailing: Text(version)),
+        ListTile(
+          title: const Text('更新 UI'),
+          subtitle: Text(
+            api == null ? '连接 Controller 后可更新面板' : '更新当前 Controller 托管的面板',
+          ),
+          trailing: _busy
+              ? const SizedBox.square(
+                  dimension: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.system_update_alt),
+          enabled: api != null && !_busy,
+          onTap: api == null || _busy ? null : () => _update(api),
         ),
       ],
     );

@@ -191,6 +191,16 @@ rules:
             mutation('PUT', 'providers/rules/smoke-rules', button('更新 smoke-rules').click)
             page.set_viewport_size({'width': 1200, 'height': 850})
             nav('设置')
+            try:
+                version = json.loads((ROOT / 'build/web/version.json').read_text())['version']
+            except (OSError, ValueError, KeyError) as error:
+                raise RuntimeError('Missing build version; run scripts/build-web.sh first') from error
+            expect(page.locator('flt-semantics-host')).to_contain_text(version)
+            button('更新 UI').click()
+            button('取消', exact=True).click()
+            button('更新 UI').click()
+            mutation('POST', 'upgrade/ui', button('确认更新', exact=True).click)
+            expect(button('刷新页面', exact=True)).to_be_visible()
             button('延迟测试 URL').click()
             page.get_by_role('textbox').fill(f'{fixture}/ping')
             button('保存', exact=True).click()

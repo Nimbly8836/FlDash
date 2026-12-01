@@ -55,6 +55,7 @@ class Mihomo {
     String method = 'GET',
     Json? body,
     Map<String, String>? query,
+    Duration timeout = const Duration(seconds: 20),
   }) async {
     final request = http.Request(method, endpoint(path, query))
       ..followRedirects = false;
@@ -68,7 +69,7 @@ class Mihomo {
       response = await _http
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 20));
+          .timeout(timeout);
     } on TimeoutException {
       throw const MihomoException('请求超时，请检查 Controller 是否在线。');
     } on http.ClientException {
@@ -104,6 +105,14 @@ class Mihomo {
       // A static host may return its HTML page instead of a Controller response.
     }
     throw const MihomoException('响应不是 Mihomo API JSON，请检查 Controller 地址。');
+  }
+
+  Future<void> updateUi() async {
+    await request(
+      ['upgrade', 'ui'],
+      method: 'POST',
+      timeout: const Duration(minutes: 5),
+    );
   }
 
   Future<String> version() async {

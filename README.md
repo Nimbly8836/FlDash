@@ -15,6 +15,8 @@ secret: "replace-with-your-own-secret"
 
 访问 `http://192.168.1.1:9090/ui/`，点击连接状态或 Controller 卡片输入 Secret。`/ui/` 下默认连接当前页面的 Origin。
 
+**更新面板：** 在「设置 → 面板版本与更新」查看当前页面的 FlDash 版本，点击「更新 UI」并确认。Mihomo 会从 `external-ui-url` 下载并替换它托管的面板，不会更新内核或独立静态网站。更新成功后刷新 `/ui/`。如果旧版没有此按钮，首次升级请手动解压新版 `dist.zip` 覆盖 UI 目录。
+
 离线部署时，先[下载 `dist.zip`](https://github.com/Nimbly8836/FlDash/releases/latest/download/dist.zip)，拷贝到 Mihomo 主机并解压到 `external-ui` 指定的目录，确保 `ui/index.html` 存在。UI 自身不需要访问外网；默认测速 URL 需要内核能访问互联网，在「设置 → 延迟测试 URL」可改为内核可达的局域网测试地址。
 
 > 不要把 HTTP 控制器暴露到公网。HTTP/WS 不会加密 Secret。Dashboard 将已保存的 Secret 保存在当前浏览器的 LocalStorage 中；在共享浏览器上使用后，请删除记录或清除站点数据。
