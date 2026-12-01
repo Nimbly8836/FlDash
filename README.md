@@ -17,13 +17,13 @@ secret: "replace-with-your-own-secret"
 
 **更新面板：** 在「设置 → 面板版本与更新」查看当前页面的 FlDash 版本，点击「更新 UI」并确认。Mihomo 会从 `external-ui-url` 下载并替换它托管的面板，不会更新内核或独立静态网站。更新成功后刷新 `/ui/`。如果旧版没有此按钮，首次升级请手动解压新版 `dist.zip` 覆盖 UI 目录。
 
-离线部署时，先[下载 `dist.zip`](https://github.com/Nimbly8836/FlDash/releases/latest/download/dist.zip)，拷贝到 Mihomo 主机并解压到 `external-ui` 指定的目录，确保 `ui/index.html` 存在。UI 自身不需要访问外网；默认测速 URL 需要内核能访问互联网，在「设置 → 延迟测试 URL」可改为内核可达的局域网测试地址。
+离线部署时，先[下载 `dist.zip`](https://github.com/Nimbly8836/FlDash/releases/latest/download/dist.zip)，拷贝到 Mihomo 主机并解压到 `external-ui` 指定的目录，确保 `ui/index.html` 存在。CanvasKit 渲染器和图标随包分发；正文字体（Roboto 和按需加载的 Noto 字形）由浏览器从 `https://fonts.gstatic.com/s/` 获取。即使手动部署 ZIP，首次加载或出现未缓存字符时仍需能访问该 CDN，否则文字可能缺失。默认测速 URL 同样需要内核能访问互联网，可在「设置 → 延迟测试 URL」改用局域网测试地址。
 
 > 不要把 HTTP 控制器暴露到公网。HTTP/WS 不会加密 Secret。Dashboard 将已保存的 Secret 保存在当前浏览器的 LocalStorage 中；在共享浏览器上使用后，请删除记录或清除站点数据。
 
 ## 独立部署或连接其他 Controller
 
-将 `dist.zip` 解压至静态网站的根目录或任意子目录，以带尾部 `/` 的 URL 访问。静态服务器只需提供文件，不需要路由回退。进入「设置 → 添加 Controller」输入完整的 `http://` 或 `https://` 地址和 Secret，可保存并切换多个 Controller。
+将 `dist.zip` 解压至静态网站的根目录或任意子目录，以带尾部 `/` 的 URL 访问。静态服务器只需提供文件，不需要路由回退。进入「设置 → 添加 Controller」输入完整的 `http://` 或 `https://` 地址和 Secret，可保存多个 Controller。之后可从桌面侧栏底部或手机顶栏的后端菜单直接切换。
 
 如果 Dashboard 与 Controller 不同源，在 Mihomo 上允许 Dashboard 页面的实际 Origin，例如：
 
@@ -46,7 +46,7 @@ HTTPS 页面连接远程 Controller 时，Controller 也需要 HTTPS 和浏览�
 
 ## 构建与验收
 
-需要 Flutter **3.50.1 stable**、Python 3 和 `zip`。仅构建需要拉取 Flutter 依赖；部署后的运行时资源随产物分发。
+需要 Flutter **3.50.1 stable**、Python 3 和 `zip`。构建时需要拉取 Flutter 依赖。发布包保留通用 CanvasKit，不包含其他渲染器和正文字体。
 
 ```bash
 flutter pub get --enforce-lockfile
@@ -68,6 +68,6 @@ MIHOMO=/path/to/mihomo python scripts/smoke.py
 # 可用 CHROMIUM=/path/to/chromium 指定系统 Chromium
 ```
 
-测试使用临时目录和回环端口，不改动已有 Mihomo 配置。它让 Mihomo 通过 `external-ui-url` 下载实际 `dist.zip`，用 Chromium 验证同源与跨域连接、桌面与移动布局、Secret 和关键读写操作，并阻断对外网的浏览器资源请求。
+测试使用临时目录和回环端口，不改动已有 Mihomo 配置。它让 Mihomo 通过 `external-ui-url` 下载实际 `dist.zip`，用 Chromium 验证同源与跨域连接、桌面与移动布局、Secret 和关键读写操作，并验证只有字体 CDN 可接收浏览器的外部资源请求。
 
 实现取舍和上游版本见 [架构分析](docs/architecture.md)，许可证见 [第三方声明](THIRD_PARTY_NOTICES.md)。

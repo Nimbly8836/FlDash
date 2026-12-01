@@ -6,6 +6,7 @@ _flutter.loader.load({
   config: {
     canvasKitBaseUrl: fromBase('canvaskit/'),
     canvasKitVariant: 'full',
-    fontFallbackBaseUrl: fromBase('fonts/'),
+    // CanvasKit registers Roboto and downloads Noto glyph subsets as needed.
+    fontFallbackBaseUrl: 'https://fonts.gstatic.com/s/',
   },
 });

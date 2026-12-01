@@ -270,15 +270,16 @@ class _ProxiesState extends ConsumerState<_Proxies> {
             ),
           ),
         ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: SearchBox(
-              (q) => setState(() => _query = q),
-              hint: group == null ? '搜索节点、协议或提供者' : '搜索组内成员',
+        if (group == null)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: SearchBox(
+                (q) => setState(() => _query = q),
+                hint: '搜索节点、协议或提供者',
+              ),
             ),
           ),
-        ),
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),

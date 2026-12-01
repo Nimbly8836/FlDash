@@ -146,9 +146,12 @@ rules:
         page.set_default_timeout(8000)
         errors = []
         unexpected_hosts = []
+        font_cdn = 'https://fonts.gstatic.com/s/'
+        downloaded_fonts = set()
+        page.on('response', lambda r: downloaded_fonts.add(r.url) if r.ok and r.url.startswith(font_cdn) else None)
 
         def route_request(route):
-            if route.request.url.startswith((f'{base}/', f'{fixture}/')):
+            if route.request.url.startswith((f'{base}/', f'{fixture}/', font_cdn)):
                 return route.continue_()
             unexpected_hosts.append(route.request.url)
             return route.abort()
@@ -156,7 +159,8 @@ rules:
         page.route('**/*', route_request)
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.on('console', lambda message: errors.append(message.text)
-                if message.type == 'error' and 'Failed to load resource' not in message.text else None)
+                if (message.type == 'error' and 'Failed to load resource' not in message.text)
+                or 'Failed to parse font' in message.text or 'Failed to load font' in message.text else None)
 
         def button(name, **kwargs):
             return page.get_by_role('button', name=name, **kwargs)
@@ -180,11 +184,16 @@ rules:
             page.get_by_label('Secret', exact=True).fill(SECRET)
             button('保存并连接', exact=True).click()
             expect(button('已连接', exact=True)).to_be_visible()
-            # Confirm persistence and exercise the mobile navigation while offline from the Internet.
+            mutation('PATCH', 'configs', button('直连模式', exact=True).click)
+            assert api('configs')['mode'] == 'direct'
+            mutation('PATCH', 'configs', button('规则模式', exact=True).click)
+            page.screenshot(path=ROOT / 'build/dashboard-desktop.png')
+            # Confirm persistence and exercise the mobile navigation.
             page.reload()
             semantics(page)
             page.set_viewport_size({'width': 375, 'height': 800})
             expect(button('已连接', exact=True)).to_be_visible()
+            page.screenshot(path=ROOT / 'build/dashboard-mobile.png', full_page=True)
             nav('规则')
             expect(page.get_by_role('tabpanel')).to_contain_text('example.test')
             page.get_by_role('tab', name='Rule Provider').click()
@@ -201,6 +210,18 @@ rules:
             button('更新 UI').click()
             mutation('POST', 'upgrade/ui', button('确认更新', exact=True).click)
             expect(button('刷新页面', exact=True)).to_be_visible()
+            button('添加 Controller').click()
+            page.get_by_label('名称', exact=True).fill('备用后端')
+            page.get_by_label('Controller 地址', exact=True).fill(base)
+            button('保存并连接', exact=True).click()
+            expect(button('未连接', exact=True)).to_be_visible()
+            button('切换后端').click()
+            page.get_by_role('menuitem', name='当前 Mihomo').click()
+            expect(button('已连接', exact=True)).to_be_visible()
+            page.reload()
+            semantics(page)
+            expect(button('已连接', exact=True)).to_be_visible()
+            nav('设置')
             button('延迟测试 URL').click()
             page.get_by_role('textbox').fill(f'{fixture}/ping')
             button('保存', exact=True).click()
@@ -226,6 +247,7 @@ rules:
             mutation('GET', 'proxies/DIRECT/delay', button('DIRECT DIRECT Direct').click)
             groups_tab.click()
             button('测试策略组，DIRECT，Selector').click()
+            expect(page.get_by_role('textbox', name='搜索组内成员')).to_have_count(0)
             mutation('PUT', 'proxies/', button('REJECT REJECT Reject').click)
             assert api('proxies')['proxies']['测试策略组']['now'] == 'REJECT'
             mutation('GET', 'group/', button('测试策略组延迟').click)
@@ -267,6 +289,8 @@ rules:
         with core(directory, log):
             expect(button('已连接', exact=True)).to_be_visible(timeout=20000)
         browser.close()
+        assert any('/roboto/' in url for url in downloaded_fonts), 'Roboto was not downloaded from the font CDN'
+        assert any('/noto' in url for url in downloaded_fonts), 'No Noto fallback downloaded for CJK text'
         assert not errors, errors
         assert not unexpected_hosts, unexpected_hosts
 
@@ -282,4 +306,4 @@ if __name__ == '__main__':
         finally:
             RELEASE.set()
             host.shutdown()
-    print('PASS: Mihomo /ui/ release, offline assets, real REST mutations, WebSocket reconnect, remote CORS')
+    print('PASS: Mihomo /ui/ release, CDN fonts, real REST mutations, WebSocket reconnect, remote CORS')

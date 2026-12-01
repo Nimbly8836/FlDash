@@ -7,6 +7,7 @@ import 'state.dart';
 import 'ui/icons/app_glyphs.dart';
 import 'ui/prism_localizations.dart';
 import 'views/common.dart';
+import 'views/controller_switcher.dart';
 import 'views/dashboard/dashboard.dart';
 import 'views/monitor.dart';
 import 'views/proxies.dart';
@@ -24,7 +25,6 @@ class FlDash extends StatefulWidget {
 }
 
 class _FlDashState extends State<FlDash> {
-  static const _fallback = ['Noto CJK'];
   late ThemeMode _mode =
       ThemeMode.values
           .where((e) => e.name == readSetting('theme'))
@@ -56,7 +56,6 @@ class _FlDashState extends State<FlDash> {
             onSurfaceVariant: scheme.onSurfaceVariant,
           ),
       fontFamily: 'Roboto',
-      fontFamilyFallback: _fallback,
       scaffoldBackgroundColor: prism.SurfaceLevel.page.colorOf(scheme),
       inputDecorationTheme: InputDecorationThemeData(
         filled: true,
@@ -84,7 +83,6 @@ class _FlDashState extends State<FlDash> {
           brightness: Theme.of(context).brightness,
         ),
         fontFamily: 'Roboto',
-        fontFamilyFallback: _fallback,
       ),
       child: child!,
     ),
@@ -163,7 +161,11 @@ class _ShellState extends ConsumerState<_Shell> {
         : '等待实时数据';
     final colors = Theme.of(context).colorScheme;
     final Widget page = switch (_index) {
-      0 => DashboardPage(editController: _edit),
+      0 => DashboardPage(
+        editController: _edit,
+        openGroups: () => setState(() => _index = 1),
+        openConnections: () => setState(() => _index = 2),
+      ),
       5 => SettingsPage(
         theme: widget.theme,
         seed: widget.seed,
@@ -192,15 +194,31 @@ class _ShellState extends ConsumerState<_Shell> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (desktop)
-              prism.NavigationSidebar(
-                destinations: [
-                  for (final (label, glyph) in _nav)
-                    prism.SidebarDestination(glyph: glyph, label: label),
+              Stack(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 64),
+                    child: prism.NavigationSidebar(
+                      destinations: [
+                        for (final (label, glyph) in _nav)
+                          prism.SidebarDestination(glyph: glyph, label: label),
+                      ],
+                      selectedIndex: _index,
+                      expanded: _sidebar,
+                      onSelected: (v) => setState(() => _index = v),
+                      onToggle: () => setState(() => _sidebar = !_sidebar),
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 64,
+                    child: ControllerSwitcher(
+                      manage: () => setState(() => _index = 5),
+                    ),
+                  ),
                 ],
-                selectedIndex: _index,
-                expanded: _sidebar,
-                onSelected: (v) => setState(() => _index = v),
-                onToggle: () => setState(() => _sidebar = !_sidebar),
               ),
             Expanded(
               child: Column(
@@ -221,6 +239,11 @@ class _ShellState extends ConsumerState<_Shell> {
                             ),
                           ),
                         ),
+                        if (!desktop)
+                          ControllerSwitcher(
+                            compact: true,
+                            manage: () => setState(() => _index = 5),
+                          ),
                         TextButton.icon(
                           onPressed: _edit,
                           label: Text(status),

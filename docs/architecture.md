@@ -25,6 +25,6 @@
 | Dashboard / 代理 | `/traffic`、`/connections`、`/memory` 流；`/proxies`、`/group/{name}/delay`、`/providers/proxies`。 | 确认流数据和版本来自内核；选中策略节点后读取 `/proxies` 核实；使用局域网目标实际测速。 |
 | 连接 / 规则 / 日志 / 配置 | 按连接快照间隔计算每条连接速率；`DELETE /connections[/{id}]`；`/rules`、`/providers/rules`、`/logs`、`PATCH /configs`。 | 浏览器用真实流和 REST 完成规则读取、Provider 更新、连接关闭与配置修改。 |
 | 视觉 | 桌面侧栏、移动底栏、响应式卡片、Material 3 控件与原版 Prism 视觉。 | 用 Chromium 桌面及窄屏视口走查导航与仪表盘。 |
-| 发布 | Release 构建，用相对 base 打包，CanvasKit 与字体本地分发。 | 真实 Mihomo 下载和解包后访问 `/ui/`；阻断浏览器外网请求；重启内核验证 WS 重连。推送标签可触发 Release。 |
+| 发布 | Release 构建，用相对 base 打包，通用 CanvasKit 与图标本地分发，正文字体由浏览器按需从 CDN 获取。 | 真实 Mihomo 下载和解包后访问 `/ui/`；仅允许外部字体请求并核验下载；重启内核验证 WS 重连。推送标签可触发 Release。 |
 
 自动验收入口：`flutter test` 及 `scripts/smoke.py`。WebSocket 只在 `/version` 返回可用版本后连接；切换 Controller 会释放旧订阅。流量图保留最近 60 个采样，日志页最多保留 1000 条；配置修改只作用于正在运行的内核，不写会在重启时重新读取的 YAML 文件。
