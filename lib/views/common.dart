@@ -103,23 +103,32 @@ class _ProviderListState extends ConsumerState<ProviderList> {
       data,
       retry: () => ref.invalidate(source),
       builder: (data) {
-        final providers = (data['providers'] as Json? ?? {}).entries
-            .where(
-              (e) => matches(_query, [e.key, (e.value as Json)['behavior']]),
-            )
-            .toList();
+        final providers = (data['providers'] as Json? ?? {}).entries.where((e) {
+          final provider = e.value as Json;
+          // Mihomo synthesizes Compatible providers for group members;
+          // they aren't independent subscriptions and can't be updated.
+          if (widget.kind == 'proxies' &&
+              '${provider['vehicleType']}'.toLowerCase() == 'compatible') {
+            return false;
+          }
+          return matches(_query, [e.key, provider['behavior']]);
+        }).toList();
         return Column(
           children: [
             Padding(
               padding: const EdgeInsets.all(12),
               child: SearchBox(
                 (q) => setState(() => _query = q),
-                hint: '搜索 Provider',
+                hint: widget.kind == 'proxies' ? '搜索代理提供者' : '搜索 Provider',
               ),
             ),
             Expanded(
               child: providers.isEmpty
-                  ? const PageMessage('没有匹配的 Provider')
+                  ? PageMessage(
+                      widget.kind == 'proxies'
+                          ? '没有匹配的代理提供者'
+                          : '没有匹配的 Provider',
+                    )
                   : ListView.builder(
                       itemCount: providers.length,
                       itemBuilder: (context, index) {

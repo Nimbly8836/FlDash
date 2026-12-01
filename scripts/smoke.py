@@ -118,6 +118,9 @@ proxy-groups:
   - name: 测试策略组
     type: select
     proxies: [DIRECT, REJECT]
+  - name: 订阅策略组
+    type: select
+    use: [smoke-nodes]
 rules:
   - RULE-SET,smoke-rules,测试策略组
   - DOMAIN,example.test,测试策略组
@@ -161,10 +164,12 @@ rules:
         def nav(name):
             button(name, exact=True).click()
 
-        def mutation(method, path, action):
+        def mutation(method, path, action, expected_status=None):
             with page.expect_response(lambda response: response.request.method == method and response.url.startswith(f'{base}/{path}')) as received:
                 action()
-            assert received.value.ok, f'{method} {path} returned {received.value.status}'
+            response = received.value
+            success = response.ok if expected_status is None else response.status == expected_status
+            assert success, f'{method} {path} returned {response.status}'
 
         with core(directory, log):
             await_ui(port)
@@ -192,12 +197,37 @@ rules:
             mutation('PATCH', 'configs', page.get_by_role('switch', name='IPv6').click)
             assert api('configs')['ipv6'] is False
             nav('代理')
+            groups_tab = page.get_by_role('tab', name='策略组', exact=True)
+            provider_tab = page.get_by_role('tab', name='代理提供者')
+            expect(groups_tab).to_have_attribute('aria-selected', 'true')
+            expect(button('DIRECT DIRECT Direct')).to_have_count(0)
+            expect(button('测试策略组，DIRECT，Selector')).to_be_visible()
+            page.screenshot(path=ROOT / 'build/proxy-groups-light.png')
+            page.emulate_media(color_scheme='dark')
+            page.set_viewport_size({'width': 375, 'height': 800})
+            expect(button('测试策略组，DIRECT，Selector')).to_be_visible()
+            # Material theme and Prism card surfaces animate their color changes.
+            page.wait_for_timeout(800)
+            page.screenshot(path=ROOT / 'build/proxy-groups-mobile-dark.png')
+            page.set_viewport_size({'width': 1200, 'height': 850})
+            page.get_by_role('tab', name='节点', exact=True).click()
+            expect(button('DIRECT DIRECT Direct')).to_be_visible()
+            expect(button('测试策略组 测试策略组 Selector')).to_have_count(0)
             mutation('GET', 'proxies/DIRECT/delay', button('DIRECT DIRECT Direct').click)
-            button('测试策略组 测试策略组 Selector').click()
+            groups_tab.click()
+            button('测试策略组，DIRECT，Selector').click()
             mutation('PUT', 'proxies/', button('REJECT REJECT Reject').click)
             assert api('proxies')['proxies']['测试策略组']['now'] == 'REJECT'
             mutation('GET', 'group/', button('测试策略组延迟').click)
-            page.get_by_role('tab', name='Proxy Provider').click()
+            button('测试策略组，REJECT，Selector').click()
+            expect(button('REJECT REJECT Reject')).to_have_count(0)
+            button('订阅策略组，Provider node，Selector').click()
+            mutation('GET', 'providers/proxies/smoke-nodes/Provider%20node/healthcheck',
+                     lambda: button('Provider node Provider node Http').get_by_role('button', name='测速').click(),
+                     expected_status=503)
+            provider_tab.click()
+            expect(button('更新 smoke-nodes')).to_be_visible()
+            expect(page.get_by_role('tabpanel').filter(has=button('更新 smoke-nodes'))).not_to_contain_text('测试策略组')
             mutation('PUT', 'providers/proxies/smoke-nodes', button('更新 smoke-nodes').click)
 
             nav('日志')
