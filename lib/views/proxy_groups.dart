@@ -1,15 +1,11 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:prism_ui/icons/icons.dart' as prism;
 
 import '../api/mihomo.dart';
-import '../state.dart';
-import '../ui/icons/app_glyphs.dart';
 import 'common.dart';
+import 'filtering.dart';
 
-/// Only core proxies with members are groups. GLOBAL.all normally preserves
-/// profile order, unlike the keys of the /proxies JSON object.
 List<String> orderedProxyGroups(Json entries) {
   final groups = entries.entries
       .where((e) => e.value is Json && e.value['all'] is List)
@@ -18,146 +14,156 @@ List<String> orderedProxyGroups(Json entries) {
   final order = (entries['GLOBAL'] as Json?)?['all'] as List? ?? [];
   return <String>{
     ...order.whereType<String>().where(
-      (name) => name != 'GLOBAL' && groups.contains(name),
+      (n) => n != 'GLOBAL' && groups.contains(n),
     ),
-    ...groups.where((name) => name != 'GLOBAL'),
+    ...groups.where((n) => n != 'GLOBAL'),
     if (groups.contains('GLOBAL')) 'GLOBAL',
   }.toList();
 }
 
-class ProxyGroups extends ConsumerStatefulWidget {
-  const ProxyGroups({super.key, required this.memberSliver});
-  final Widget Function(String group) memberSliver;
+class ProxyGroups extends StatefulWidget {
+  const ProxyGroups({
+    super.key,
+    required this.entries,
+    required this.terms,
+    required this.memberSliver,
+    required this.actions,
+  });
+  final Json entries;
+  final List<String> terms;
+  final Widget Function(String) memberSliver, actions;
   @override
-  ConsumerState<ProxyGroups> createState() => _ProxyGroupsState();
+  State<ProxyGroups> createState() => _ProxyGroupsState();
 }
 
-class _ProxyGroupsState extends ConsumerState<ProxyGroups> {
+class _ProxyGroupsState extends State<ProxyGroups> {
   String? _expanded;
-  bool _searching = false;
-  String _query = '';
+  final _closedMatches = <String>{};
+  String _kind = '全部';
+  @override
+  void didUpdateWidget(ProxyGroups old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.terms, widget.terms)) _closedMatches.clear();
+  }
 
   @override
-  Widget build(BuildContext context) => DataView(
-    ref.watch(proxiesProvider),
-    retry: () => ref.invalidate(proxiesProvider),
-    builder: (data) {
-      final entries = data['proxies'] as Json? ?? {};
-      final all = orderedProxyGroups(entries);
-      final groups = all
-          .where(
-            (name) => matches(_query, [
-              name,
-              entries[name]['now'],
-              entries[name]['type'],
-            ]),
-          )
-          .toList();
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final columns = constraints.maxWidth >= 610 ? 2 : 1;
-          final index = groups.indexOf(_expanded ?? '');
-          final split = index < 0
-              ? groups.length
-              : ((index ~/ columns + 1) * columns).clamp(0, groups.length);
-          Widget headers(List<String> names) => SliverGrid.builder(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: columns,
-              mainAxisExtent:
-                  64 * MediaQuery.textScalerOf(context).scale(1).clamp(1, 2),
-              crossAxisSpacing: 14,
-              mainAxisSpacing: 12,
-            ),
-            itemCount: names.length,
-            itemBuilder: (_, i) {
-              final name = names[i];
-              return _GroupHeader(
-                name: name,
-                details: entries[name] as Json,
-                expanded: _expanded == name,
-                toggle: () =>
-                    setState(() => _expanded = _expanded == name ? null : name),
-              );
-            },
-          );
-          return Column(
-            children: [
+  Widget build(BuildContext context) {
+    final entries = widget.entries, terms = widget.terms;
+    final all = orderedProxyGroups(entries);
+    List members(String n) => entries[n]['all'] as List;
+    final kinds = {
+      for (final n in all)
+        n: members(n).any((m) => entries[m]?['all'] is List) ? '策略组' : '节点组',
+    };
+    final distinct = kinds.values.toSet().length > 1;
+    final matched = all
+        .where(
+          (n) =>
+              proxyMatch(n, terms) ||
+              members(n).whereType<String>().any((m) => proxyMatch(m, terms)),
+        )
+        .toList();
+    final groups = matched
+        .where((n) => !distinct || _kind == '全部' || kinds[n] == _kind)
+        .toList();
+    bool forced(String n) =>
+        terms.isNotEmpty &&
+        !proxyMatch(n, terms) &&
+        !_closedMatches.contains(n);
+    bool open(String n) => _expanded == n || forced(n);
+    void toggle(String n) => setState(() {
+      if (open(n)) {
+        _closedMatches.add(n);
+        if (_expanded == n) _expanded = null;
+      } else {
+        _closedMatches.remove(n);
+        _expanded = n;
+      }
+    });
+    return LayoutBuilder(
+      builder: (context, size) {
+        final columns = size.maxWidth >= 610 && terms.isEmpty ? 2 : 1;
+        final rowHeight =
+            64.0 * MediaQuery.textScalerOf(context).scale(1).clamp(1, 2);
+        return Column(
+          children: [
+            if (distinct)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+                child: Wrap(
+                  spacing: 6,
                   children: [
-                    Expanded(
-                      child: _searching
-                          ? SearchBox(
-                              (q) => setState(() => _query = q),
-                              hint: '搜索策略组或当前选项',
-                            )
-                          : Text(
-                              '${all.length} 个策略组',
-                              style: prism.AppTextStyle.footnote.of(context),
-                            ),
-                    ),
-                    IconButton(
-                      tooltip: _searching ? '结束搜索' : '搜索策略组',
-                      icon: Icon(_searching ? Icons.close : Icons.search),
-                      onPressed: () => setState(() {
-                        _searching = !_searching;
-                        _query = '';
-                      }),
-                    ),
-                    IconButton(
-                      tooltip: '刷新策略组',
-                      icon: const prism.GlyphIcon(AppGlyphs.refresh),
-                      onPressed: () {
-                        ref.invalidate(proxiesProvider);
-                        ref.invalidate(providersProvider('proxies'));
-                      },
-                    ),
+                    for (final k in ['全部', '策略组', '节点组'])
+                      ChoiceChip(
+                        label: Text(
+                          '$k ${k == '全部' ? matched.length : matched.where((n) => kinds[n] == k).length}',
+                        ),
+                        selected: _kind == k,
+                        onSelected: (_) => setState(() => _kind = k),
+                      ),
                   ],
                 ),
               ),
-              Expanded(
-                child: groups.isEmpty
-                    ? PageMessage(
-                        all.isEmpty ? '当前内核没有策略组，可在「节点」查看独立节点。' : '没有匹配的策略组',
-                      )
-                    : CustomScrollView(
-                        slivers: [
-                          SliverPadding(
-                            padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
-                            sliver: headers(groups.sublist(0, split)),
-                          ),
-                          if (index >= 0) widget.memberSliver(groups[index]),
-                          if (split < groups.length)
-                            SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-                              sliver: headers(groups.sublist(split)),
+            Expanded(
+              child: groups.isEmpty
+                  ? const PageMessage('没有匹配的策略组')
+                  : CustomScrollView(
+                      slivers: [
+                        for (var i = 0; i < groups.length; i += columns) ...[
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+                              child: SizedBox(
+                                height: rowHeight,
+                                child: Row(
+                                  spacing: 14,
+                                  children: [
+                                    for (final n
+                                        in groups.skip(i).take(columns))
+                                      Expanded(
+                                        child: _GroupHeader(
+                                          name: n,
+                                          details: entries[n] as Json,
+                                          expanded: open(n),
+                                          toggle: () => toggle(n),
+                                          actions: open(n)
+                                              ? widget.actions(n)
+                                              : null,
+                                        ),
+                                      ),
+                                    if (columns == 2 && i + 1 == groups.length)
+                                      const Spacer(),
+                                  ],
+                                ),
+                              ),
                             ),
+                          ),
+                          for (final n in groups.skip(i).take(columns))
+                            if (open(n)) widget.memberSliver(n),
                         ],
-                      ),
-              ),
-            ],
-          );
-        },
-      );
-    },
-  );
+                      ],
+                    ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }
 
-/// Adapted from FlClash views/proxies/list.dart: filled monogram, two-line
-/// summary, type label and a compact tonal disclosure button.
 class _GroupHeader extends StatelessWidget {
   const _GroupHeader({
     required this.name,
     required this.details,
     required this.expanded,
     required this.toggle,
+    this.actions,
   });
   final String name;
   final Json details;
   final bool expanded;
   final VoidCallback toggle;
-
+  final Widget? actions;
   @override
   Widget build(BuildContext context) {
     final scheme = prism.Theme.of(context).colorScheme;
@@ -167,96 +173,105 @@ class _GroupHeader extends StatelessWidget {
         : now;
     final type = details['type'] as String? ?? '';
     final inset = prism.SurfaceLevel.block.colorOf(scheme);
-    return Semantics(
-      button: true,
-      expanded: expanded,
-      label: '$name，$subtitle，$type',
-      onTap: toggle,
-      child: ExcludeSemantics(
-        child: prism.Card(
-          radius: prism.AppCorner.xl,
-          isSelected: expanded,
-          onPressed: toggle,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: ShapeDecoration(
-                  color: inset,
-                  shape: prism.AppShape.all(14),
-                ),
-                child: Text(
-                  name.characters.take(1).toString().toUpperCase(),
-                  style: prism.AppTextStyle.callout
-                      .of(context, emphasized: true)
-                      .copyWith(color: scheme.onSurface),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Tooltip(
-                  message: '$name\n$subtitle',
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+    return Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            button: true,
+            expanded: expanded,
+            label: '$name，$subtitle，$type',
+            onTap: toggle,
+            child: ExcludeSemantics(
+              child: prism.Card(
+                radius: prism.AppCorner.xl,
+                isSelected: expanded,
+                onPressed: toggle,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: ShapeDecoration(
+                        color: inset,
+                        shape: prism.AppShape.all(14),
+                      ),
+                      child: Text(
+                        name.characters.take(1).toString().toUpperCase(),
                         style: prism.AppTextStyle.callout
                             .of(context, emphasized: true)
                             .copyWith(color: scheme.onSurface),
                       ),
-                      const SizedBox(height: 2),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Tooltip(
+                        message: '$name\n$subtitle',
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: prism.AppTextStyle.callout
+                                  .of(context, emphasized: true)
+                                  .copyWith(color: scheme.onSurface),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: prism.AppTextStyle.caption1
+                                  .of(context, emphasized: true)
+                                  .copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (!expanded) ...[
+                      const SizedBox(width: 8),
                       Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        type,
                         style: prism.AppTextStyle.caption1
                             .of(context, emphasized: true)
                             .copyWith(color: scheme.onSurfaceVariant),
                       ),
                     ],
-                  ),
+                    const SizedBox(width: 6),
+                    Container(
+                      width: 30,
+                      height: 30,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: expanded ? scheme.primaryContainer : inset,
+                        shape: BoxShape.circle,
+                      ),
+                      child: AnimatedRotation(
+                        turns: expanded ? 0.5 : 0,
+                        duration: const Duration(milliseconds: 160),
+                        child: prism.GlyphIcon(
+                          prism.Glyphs.caretDown,
+                          size: 15,
+                          fill: 1,
+                          color: expanded
+                              ? scheme.onPrimaryContainer
+                              : scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                type,
-                style: prism.AppTextStyle.caption1
-                    .of(context, emphasized: true)
-                    .copyWith(color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                width: 30,
-                height: 30,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: expanded ? scheme.primaryContainer : inset,
-                  shape: BoxShape.circle,
-                ),
-                child: AnimatedRotation(
-                  turns: expanded ? .5 : 0,
-                  duration: const Duration(milliseconds: 160),
-                  child: prism.GlyphIcon(
-                    prism.Glyphs.caretDown,
-                    size: 15,
-                    fill: 1,
-                    color: expanded
-                        ? scheme.onPrimaryContainer
-                        : scheme.onSurface,
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
-      ),
+        ?actions,
+      ],
     );
   }
 }

@@ -249,7 +249,9 @@ rules:
             assert api('configs')['ipv6'] is False
             button('代理监听端口').click()
             button('HTTP 端口').click()
-            page.get_by_label('监听端口', exact=True).fill('65536')
+            page.get_by_label('监听端口', exact=True).click()
+            page.keyboard.press('Control+a')
+            page.keyboard.type('65536', delay=15)
             expect(button('应用', exact=True)).to_be_disabled()
             http_port = free_port()
             page.get_by_label('监听端口', exact=True).fill(str(http_port))
@@ -261,6 +263,18 @@ rules:
             provider_tab = page.get_by_role('tab', name='代理提供者')
             expect(groups_tab).to_have_attribute('aria-selected', 'true')
             expect(button('DIRECT DIRECT Direct')).to_have_count(0)
+            expect(button('测试策略组，DIRECT，Selector')).to_be_visible()
+            search = page.get_by_role('textbox', name='搜索组、节点或提供者（空格分词）').last
+            search.click()
+            page.keyboard.type('not-a-node provider', delay=20)
+            expect(button('Provider node Provider node Http')).to_be_visible()
+            expect(button('测试策略组，DIRECT，Selector')).to_have_count(0)
+            provider_tab.click()
+            expect(button('更新 smoke-nodes')).to_be_visible()
+            groups_tab.click()
+            search.click()
+            page.keyboard.press('Control+a')
+            page.keyboard.press('Backspace')
             expect(button('测试策略组，DIRECT，Selector')).to_be_visible()
             page.screenshot(path=ROOT / 'build/proxy-groups-light.png')
             page.emulate_media(color_scheme='dark')
@@ -277,6 +291,9 @@ rules:
             groups_tab.click()
             button('测试策略组，DIRECT，Selector').click()
             expect(page.get_by_role('textbox', name='搜索组内成员')).to_have_count(0)
+            expect(button('全部协议')).to_have_count(0)
+            expect(button('排序：默认')).to_have_count(0)
+            page.screenshot(path=ROOT / 'build/proxy-group-expanded.png')
             mutation('PUT', 'proxies/', button('REJECT REJECT Reject').click)
             assert api('proxies')['proxies']['测试策略组']['now'] == 'REJECT'
             mutation('GET', 'group/', button('测试策略组延迟').click)
@@ -302,8 +319,13 @@ rules:
             with socket.create_connection(('127.0.0.1', proxy_port), timeout=5) as client:
                 client.sendall(f'GET {fixture}/hold HTTP/1.1\r\nHost: 127.0.0.1:{site.server_port}\r\n\r\n'.encode())
                 assert READY.wait(5), 'Proxy request did not reach the fixture'
-                mutation('DELETE', 'connections', button('关闭连接 127.0.0.1:').click)
-                expect(button('关闭全部', exact=True)).to_be_disabled()
+                expect(button('关闭连接 127.0.0.1:')).to_be_visible()
+                page.get_by_role('textbox', name='搜索域名、IP、规则或链路').click()
+                page.keyboard.type('127.0.0.1', delay=20)
+                button('关闭匹配', exact=True).click()
+                expect(button('取消', exact=True)).to_be_visible()
+                mutation('DELETE', 'connections/', button('关闭匹配', exact=True).last.click)
+                expect(button('关闭匹配', exact=True)).to_be_disabled()
                 RELEASE.set()
 
             # The same app also runs on an independent origin and uses real CORS.

@@ -35,8 +35,8 @@ An HTTPS dashboard needs a trusted HTTPS controller (WSS is selected automatical
 ## Features
 
 - **Dashboard:** Live speed charts, transfer totals, mode controls, connection statistics, core memory (when available), version and connection status.
-- **Proxies:** Separate groups, nodes and providers. Select nodes, test latency, search, filter, sort and update subscriptions. For LAN-only latency tests, set a URL reachable by the core.
-- **Connections:** Search by host, IP, rule or chain; filter by transport, sort by upload/download speed or transferred bytes, inspect details and disconnect clients.
+- **Proxies:** Separate groups, nodes and providers. Search all three tabs from one box. Space-separated words match any name; matching a group shows the whole group, while a member-only match opens just the matching nodes. The page menu controls name/latency sorting and hiding unavailable nodes. For LAN-only latency tests, set a URL reachable by the core.
+- **Connections:** Search by host, IP, rule or chain; combine multiple column filters, hide matching chains/rules with a regular expression, and inspect active or recently closed connections. With filters active, bulk disconnect targets only the matched IDs after confirmation.
 - **Rules and logs:** Browse rules, refresh rule providers and filter or pause live logs. Real-time feeds disconnect when the browser tab is hidden and resume when shown.
 - **Settings:** Edit runtime mode, log level, LAN access, IPv6, TCP concurrency, sniffing, process matching and supported proxy listener ports. Runtime changes do not rewrite YAML. Configure the theme, accent, latency-test URL and controller profiles locally.
 

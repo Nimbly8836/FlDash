@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/mihomo.dart';
 import '../state.dart';
 import 'common.dart';
+import 'filtering.dart';
+import 'connection_filters.dart';
 import 'dashboard/style.dart';
 
 class ConnectionsPage extends ConsumerStatefulWidget {
@@ -17,18 +19,28 @@ class ConnectionsPage extends ConsumerStatefulWidget {
 
 class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
   String _query = '';
-  String? _network;
+  ConnSelection _selection = (
+    columns: {},
+    hide: false,
+    pattern: 'DIRECT|dns-out',
+  );
+  bool _closedTab = false, _ascending = false;
+  final _history = ListQueue<Json>();
   String _sort = '默认';
   final _closing = <String?>{};
 
-  Future<void> _close(String? id) async {
+  Future<void> _close(String? id, {List<String>? ids}) async {
     final api = ref.read(mihomoProvider);
     if (id == null) {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('关闭全部连接？'),
-          content: const Text('这会断开通过当前 Mihomo 内核的所有活跃连接。'),
+          title: Text(ids == null ? '关闭全部连接？' : '关闭 ${ids.length} 条匹配连接？'),
+          content: Text(
+            ids == null
+                ? '这会断开通过当前 Mihomo 内核的所有活跃连接。'
+                : '只关闭当前筛选结果中的连接，其他连接不受影响。',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -36,7 +48,7 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('关闭全部'),
+              child: Text(ids == null ? '关闭全部' : '关闭匹配'),
             ),
           ],
         ),
@@ -48,30 +60,45 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
       }
     }
     setState(() => _closing.add(id));
-    await runAction(
-      context,
-      () async => api.request(['connections', ?id], method: 'DELETE'),
-    );
+    await runAction(context, () async {
+      if (ids == null) {
+        await api.request(['connections', ?id], method: 'DELETE');
+      } else {
+        for (final item in ids) {
+          if (!mounted || !identical(api, ref.read(mihomoProvider))) return;
+          await api.request(['connections', item], method: 'DELETE');
+        }
+      }
+    });
     if (mounted) setState(() => _closing.remove(id));
   }
 
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(connectionProvider).value;
-    final rows = data?.rows ?? [];
-    final filtered = rows.where((row) {
-      final meta = row['metadata'] as Json? ?? {};
-      return (_network == null || meta['network'] == _network) &&
-          matches(_query, [
-            meta['host'],
-            meta['destinationIP'],
-            meta['sourceIP'],
-            meta['process'],
-            row['rule'],
-            row['rulePayload'],
-            row['chains'],
-          ]);
-    }).toList();
+    ref.listen(connectionProvider, (before, after) {
+      if (before?.value?.live != true || after.value?.live != true) return;
+      final current = after.value!.rows.map((r) => r['id']).toSet();
+      for (final row in before!.value!.rows) {
+        if (!current.contains(row['id'])) {
+          _history.addFirst(row);
+          if (_history.length > 200) _history.removeLast();
+        }
+      }
+    });
+    final rows = _closedTab ? _history.toList() : data?.rows ?? [];
+    final hide = _selection.hide && _selection.pattern.isNotEmpty
+        ? RegExp(_selection.pattern, caseSensitive: false)
+        : null;
+    final isFiltering =
+        _query.isNotEmpty ||
+        hide != null ||
+        _selection.columns.values.any((s) => s.isNotEmpty);
+    final filtered = rows
+        .where(
+          (row) => connectionMatches(row, _query, hide, _selection.columns),
+        )
+        .toList();
     if (_sort != '默认') {
       num value(Json r) => switch (_sort) {
         '下载速度' => data?.speeds[r['id']]?.down ?? 0,
@@ -79,7 +106,9 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
         '下载流量' => number(r['download']),
         _ => number(r['upload']),
       };
-      filtered.sort((a, b) => value(b).compareTo(value(a)));
+      filtered.sort(
+        (a, b) => (_ascending ? 1 : -1) * value(a).compareTo(value(b)),
+      );
     }
     return Column(
       children: [
@@ -94,46 +123,76 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
             children: [
-              DropdownButton<String>(
-                value: _network,
-                hint: const Text('全部协议'),
-                items: const [
-                  DropdownMenuItem(value: null, child: Text('全部协议')),
-                  DropdownMenuItem(value: 'tcp', child: Text('TCP')),
-                  DropdownMenuItem(value: 'udp', child: Text('UDP')),
-                ],
-                onChanged: (v) => setState(() => _network = v),
+              Expanded(
+                child: DropdownButton<bool>(
+                  isExpanded: true,
+                  value: _closedTab,
+                  items: const [
+                    DropdownMenuItem(value: false, child: Text('活跃')),
+                    DropdownMenuItem(value: true, child: Text('已关闭')),
+                  ],
+                  onChanged: (v) => setState(() => _closedTab = v!),
+                ),
               ),
-              const Spacer(),
+              IconButton(
+                tooltip: '连接筛选',
+                icon: Icon(
+                  isFiltering ? Icons.filter_alt : Icons.filter_alt_outlined,
+                ),
+                onPressed: () async {
+                  final v = await showDialog<ConnSelection>(
+                    context: context,
+                    builder: (_) => ConnectionFilterDialog(
+                      rows: rows,
+                      query: _query,
+                      initial: _selection,
+                    ),
+                  );
+                  if (mounted && v != null) setState(() => _selection = v);
+                },
+              ),
               PopupMenuButton<String>(
                 tooltip: '排序：$_sort',
                 initialValue: _sort,
                 icon: const Icon(Icons.sort),
-                onSelected: (v) => setState(() => _sort = v),
+                onSelected: (v) => setState(() {
+                  _ascending = v == _sort && !_ascending;
+                  _sort = v;
+                }),
                 itemBuilder: (_) => [
                   for (final s in ['默认', '下载速度', '上传速度', '下载流量', '上传流量'])
                     CheckedPopupMenuItem(
                       value: s,
                       checked: s == _sort,
-                      child: Text(s),
+                      child: Text(
+                        s == _sort && s != '默认'
+                            ? '$s ${_ascending ? '↑' : '↓'}'
+                            : s,
+                      ),
                     ),
                 ],
               ),
-              TextButton.icon(
-                label: const Text('关闭全部'),
-                icon: const Icon(Icons.do_not_disturb_on_outlined),
-                onPressed: rows.isEmpty || _closing.contains(null)
-                    ? null
-                    : () => _close(null),
-              ),
+              if (!_closedTab)
+                TextButton.icon(
+                  label: Text(isFiltering ? '关闭匹配' : '关闭全部'),
+                  icon: const Icon(Icons.do_not_disturb_on_outlined),
+                  onPressed: filtered.isEmpty || _closing.contains(null)
+                      ? null
+                      : () => _close(
+                          null,
+                          ids: isFiltering
+                              ? filtered.map((r) => r['id'] as String).toList()
+                              : null,
+                        ),
+                ),
             ],
           ),
         ),
         Expanded(
-          child: data?.live != true
+          child: !_closedTab && data?.live != true
               ? const PageMessage('正在等待连接数据…')
               : filtered.isEmpty
-              ? const PageMessage('没有匹配的活跃连接')
+              ? PageMessage(_closedTab ? '没有匹配的已关闭连接' : '没有匹配的活跃连接')
               : ListView.separated(
                   itemCount: filtered.length,
                   separatorBuilder: (_, _) =>
@@ -158,7 +217,7 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
                       row['rule'],
                       row['rulePayload'],
                     ].where((e) => e != null && e != '').join(' · ');
-                    final speed = data!.speeds[id];
+                    final speed = _closedTab ? null : data?.speeds[id];
                     final total =
                         '↑ ${dashboardTraffic(number(row['upload']))} · ↓ ${dashboardTraffic(number(row['download']))}';
                     final rate = speed == null
@@ -190,13 +249,15 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
                           ),
                         ],
                       ),
-                      trailing: IconButton(
-                        tooltip: '关闭连接 $title',
-                        onPressed: _closing.contains(id)
-                            ? null
-                            : () => _close(id),
-                        icon: const Icon(Icons.close),
-                      ),
+                      trailing: _closedTab
+                          ? null
+                          : IconButton(
+                              tooltip: '关闭连接 $title',
+                              onPressed: _closing.contains(id)
+                                  ? null
+                                  : () => _close(id),
+                              icon: const Icon(Icons.close),
+                            ),
                       onTap: () => showDialog<void>(
                         context: context,
                         builder: (context) => AlertDialog(
@@ -230,14 +291,27 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
   }
 }
 
-class RulesPage extends StatelessWidget {
+class RulesPage extends StatefulWidget {
   const RulesPage({super.key});
   @override
-  Widget build(BuildContext context) => const DefaultTabController(
+  State<RulesPage> createState() => _RulesPageState();
+}
+
+class _RulesPageState extends State<RulesPage> {
+  String query = '';
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
     length: 2,
     child: Column(
       children: [
-        TabBar(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+          child: SearchBox(
+            (q) => setState(() => query = q),
+            hint: '搜索规则内容或提供者名称',
+          ),
+        ),
+        const TabBar(
           tabs: [
             Tab(text: '规则'),
             Tab(text: 'Rule Provider'),
@@ -246,8 +320,8 @@ class RulesPage extends StatelessWidget {
         Expanded(
           child: TabBarView(
             children: [
-              _Rules(),
-              ProviderList(kind: 'rules'),
+              _Rules(query),
+              ProviderList(kind: 'rules', ruleQuery: query),
             ],
           ),
         ),
@@ -257,13 +331,13 @@ class RulesPage extends StatelessWidget {
 }
 
 class _Rules extends ConsumerStatefulWidget {
-  const _Rules();
+  const _Rules(this.query);
+  final String query;
   @override
   ConsumerState<_Rules> createState() => _RulesState();
 }
 
 class _RulesState extends ConsumerState<_Rules> {
-  String _query = '';
   String? _type;
 
   @override
@@ -280,18 +354,11 @@ class _RulesState extends ConsumerState<_Rules> {
           .where(
             (e) =>
                 (type == null || type == e.$2['type']) &&
-                matches(_query, [e.$2['type'], e.$2['payload'], e.$2['proxy']]),
+                matches(widget.query, [e.$2['payload']]),
           )
           .toList();
       return Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: SearchBox(
-              (q) => setState(() => _query = q),
-              hint: '搜索规则或策略',
-            ),
-          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
@@ -357,18 +424,30 @@ class _LogsPageState extends ConsumerState<LogsPage> {
   bool _paused = false;
   bool _reconnecting = false;
   String _query = '';
-  String? _level;
+  String _level = 'info';
+  bool _updatingLevel = false;
 
   @override
   void initState() {
     super.initState();
-    _listen();
+    ref.listenManual(
+      configProvider.select((v) => v.value?['log-level'] as String?),
+      (_, next) {
+        if (next == null) return;
+        _level = next;
+        unawaited(_subscription?.cancel());
+        _subscription = null;
+        if (!_paused) _listen();
+      },
+      fireImmediately: true,
+    );
   }
 
   void _listen() {
+    if (_level == 'silent') return;
     final api = ref.read(onlineClientProvider);
     _subscription = api
-        ?.foregroundUpdates('logs', query: {'level': 'debug'})
+        ?.foregroundUpdates('logs', query: {'level': _level})
         .listen((data) {
           if (!mounted) return;
           if (data == null) {
@@ -397,12 +476,9 @@ class _LogsPageState extends ConsumerState<LogsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final level = ref.watch(configProvider).value?['log-level'] as String?;
     final filtered = _entries
-        .where(
-          (e) =>
-              (_level == null || e['type'] == _level) &&
-              matches(_query, [e['payload']]),
-        )
+        .where((e) => matches(_query, [e['payload']]))
         .toList();
     return Column(
       children: [
@@ -417,14 +493,38 @@ class _LogsPageState extends ConsumerState<LogsPage> {
               Expanded(
                 child: DropdownButton<String>(
                   isExpanded: true,
-                  hint: const Text('全部等级'),
-                  value: _level,
+                  hint: const Text('内核日志等级'),
+                  value: level,
                   items: [
-                    const DropdownMenuItem(value: null, child: Text('全部等级')),
-                    for (final level in ['debug', 'info', 'warning', 'error'])
-                      DropdownMenuItem(value: level, child: Text(level)),
+                    for (final value in {
+                      'debug',
+                      'info',
+                      'warning',
+                      'error',
+                      'silent',
+                      ?level,
+                    })
+                      DropdownMenuItem(
+                        value: value,
+                        child: Text('内核日志等级：$value'),
+                      ),
                   ],
-                  onChanged: (v) => setState(() => _level = v),
+                  onChanged: level == null || _updatingLevel
+                      ? null
+                      : (v) async {
+                          setState(() => _updatingLevel = true);
+                          await runAction(context, () async {
+                            await ref
+                                .read(mihomoProvider)
+                                .request(
+                                  ['configs'],
+                                  method: 'PATCH',
+                                  body: {'log-level': v},
+                                );
+                            if (mounted) ref.invalidate(configProvider);
+                          });
+                          if (mounted) setState(() => _updatingLevel = false);
+                        },
                 ),
               ),
               IconButton(

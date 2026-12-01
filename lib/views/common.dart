@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/mihomo.dart';
 import '../state.dart';
+import 'filtering.dart';
 
 class DataView<T> extends StatelessWidget {
   const DataView(
@@ -85,15 +86,22 @@ Future<void> runAction(
 }
 
 class ProviderList extends ConsumerStatefulWidget {
-  const ProviderList({super.key, required this.kind});
-  final String kind;
+  const ProviderList({
+    super.key,
+    required this.kind,
+    this.terms = const [],
+    this.ruleQuery = '',
+    this.filterNodes,
+  });
+  final String kind, ruleQuery;
+  final List<String> terms;
+  final List<ProxyNode> Function(String, List<ProxyNode>)? filterNodes;
   @override
   ConsumerState<ProviderList> createState() => _ProviderListState();
 }
 
 class _ProviderListState extends ConsumerState<ProviderList> {
   final _busy = <String>{};
-  String _query = '';
 
   @override
   Widget build(BuildContext context) {
@@ -111,17 +119,14 @@ class _ProviderListState extends ConsumerState<ProviderList> {
               '${provider['vehicleType']}'.toLowerCase() == 'compatible') {
             return false;
           }
-          return matches(_query, [e.key, provider['behavior']]);
+          if (widget.kind == 'rules') return matches(widget.ruleQuery, [e.key]);
+          return proxyMatch(e.key, widget.terms) ||
+              objects(
+                provider['proxies'],
+              ).any((p) => proxyMatch('${p['name']}', widget.terms));
         }).toList();
         return Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: SearchBox(
-                (q) => setState(() => _query = q),
-                hint: widget.kind == 'proxies' ? '搜索代理提供者' : '搜索 Provider',
-              ),
-            ),
             Expanded(
               child: providers.isEmpty
                   ? PageMessage(
@@ -190,8 +195,12 @@ class _ProviderListState extends ConsumerState<ProviderList> {
                                       },
                               );
                         final subtitle = Text(details);
-                        final nodes = objects(provider['proxies']);
-                        if (nodes.isEmpty) {
+                        final raw = objects(provider['proxies']);
+                        final nodes = widget.filterNodes?.call(name, [
+                          for (final p in raw)
+                            (name: '${p['name']}', details: p, provider: name),
+                        ]);
+                        if (nodes == null || nodes.isEmpty) {
                           return ListTile(
                             title: Text(name),
                             subtitle: subtitle,
@@ -199,6 +208,8 @@ class _ProviderListState extends ConsumerState<ProviderList> {
                           );
                         }
                         return ExpansionTile(
+                          key: ValueKey((name, widget.terms.join(' '))),
+                          initiallyExpanded: !proxyMatch(name, widget.terms),
                           title: Text(name),
                           subtitle: subtitle,
                           leading: button,
@@ -206,8 +217,8 @@ class _ProviderListState extends ConsumerState<ProviderList> {
                             for (final node in nodes)
                               ListTile(
                                 dense: true,
-                                title: Text('${node['name']}'),
-                                subtitle: Text('${node['type']}'),
+                                title: Text(node.name),
+                                subtitle: Text('${node.details['type']}'),
                               ),
                           ],
                         );
