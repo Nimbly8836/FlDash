@@ -122,20 +122,24 @@ class Mihomo {
     throw const MihomoException('响应缺少内核版本，请检查 Controller 地址。');
   }
 
-  Future<Json> proxyDelay(String name, String url, {String? provider}) =>
-      request(
-        provider == null
-            ? ['proxies', name, 'delay']
-            : ['providers', 'proxies', provider, name, 'healthcheck'],
-        query: _delayQuery(url),
-      );
+  Future<Json> proxyDelay(
+    String name,
+    String url, {
+    String? provider,
+    required int timeoutMs,
+  }) => request(
+    provider == null
+        ? ['proxies', name, 'delay']
+        : ['providers', 'proxies', provider, name, 'healthcheck'],
+    query: _delayQuery(url, timeoutMs),
+  );
 
-  Future<Json> groupDelay(String name, String url) =>
-      request(['group', name, 'delay'], query: _delayQuery(url));
+  Future<Json> groupDelay(String name, String url, {required int timeoutMs}) =>
+      request(['group', name, 'delay'], query: _delayQuery(url, timeoutMs));
 
-  static Map<String, String> _delayQuery(String url) => {
+  static Map<String, String> _delayQuery(String url, int timeoutMs) => {
     'url': url,
-    'timeout': '5000',
+    'timeout': '$timeoutMs',
   };
 
   /// A null sample marks disconnection. Canceling the subscription also stops retries.

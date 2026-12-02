@@ -28,11 +28,10 @@ class ProxyGroups extends StatefulWidget {
     required this.groups,
     required this.terms,
     required this.memberSliver,
-    required this.actions,
   });
   final Json entries;
   final List<String> groups, terms;
-  final Widget Function(String) memberSliver, actions;
+  final Widget Function(String) memberSliver;
   @override
   State<ProxyGroups> createState() => _ProxyGroupsState();
 }
@@ -90,7 +89,6 @@ class _ProxyGroupsState extends State<ProxyGroups> {
                                     details: entries[n] as Json,
                                     expanded: open(n),
                                     toggle: () => toggle(n),
-                                    actions: open(n) ? widget.actions(n) : null,
                                   ),
                                 ),
                               if (columns == 2 && i + 1 == groups.length)
@@ -116,13 +114,11 @@ class _GroupHeader extends StatelessWidget {
     required this.details,
     required this.expanded,
     required this.toggle,
-    this.actions,
   });
   final String name;
   final Json details;
   final bool expanded;
   final VoidCallback toggle;
-  final Widget? actions;
   @override
   Widget build(BuildContext context) {
     final scheme = prism.Theme.of(context).colorScheme;
@@ -132,116 +128,91 @@ class _GroupHeader extends StatelessWidget {
         : now;
     final type = details['type'] as String? ?? '';
     final inset = prism.SurfaceLevel.block.colorOf(scheme);
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: prism.SurfaceLevel.card.colorOf(scheme),
-        shape: prism.AppShape.all(prism.AppCorner.xl),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: Semantics(
-              button: true,
-              expanded: expanded,
-              label: '$name，$subtitle，$type',
-              onTap: toggle,
-              child: ExcludeSemantics(
-                child: prism.Card(
-                  radius: prism.AppCorner.xl,
-                  fill: const Color(0x00000000),
-                  isSelected: expanded,
-                  onPressed: toggle,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
+    return Semantics(
+      button: true,
+      expanded: expanded,
+      label: '$name，$subtitle，$type',
+      onTap: toggle,
+      child: ExcludeSemantics(
+        child: prism.Card(
+          radius: prism.AppCorner.xl,
+          fill: prism.SurfaceLevel.card.colorOf(scheme),
+          isSelected: expanded,
+          onPressed: toggle,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: ShapeDecoration(
+                  color: inset,
+                  shape: prism.AppShape.all(14),
+                ),
+                child: Text(
+                  name.characters.take(1).toString().toUpperCase(),
+                  style: prism.AppTextStyle.callout
+                      .of(context, emphasized: true)
+                      .copyWith(color: scheme.onSurface),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Tooltip(
+                  message: '$name\n$subtitle',
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        alignment: Alignment.center,
-                        decoration: ShapeDecoration(
-                          color: inset,
-                          shape: prism.AppShape.all(14),
-                        ),
-                        child: Text(
-                          name.characters.take(1).toString().toUpperCase(),
-                          style: prism.AppTextStyle.callout
-                              .of(context, emphasized: true)
-                              .copyWith(color: scheme.onSurface),
-                        ),
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: prism.AppTextStyle.callout
+                            .of(context, emphasized: true)
+                            .copyWith(color: scheme.onSurface),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Tooltip(
-                          message: '$name\n$subtitle',
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: prism.AppTextStyle.callout
-                                    .of(context, emphasized: true)
-                                    .copyWith(color: scheme.onSurface),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                subtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: prism.AppTextStyle.caption1
-                                    .of(context, emphasized: true)
-                                    .copyWith(color: scheme.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (!expanded) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          type,
-                          style: prism.AppTextStyle.caption1
-                              .of(context, emphasized: true)
-                              .copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ],
-                      const SizedBox(width: 6),
-                      Container(
-                        width: 30,
-                        height: 30,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: expanded ? scheme.primaryContainer : inset,
-                          shape: BoxShape.circle,
-                        ),
-                        child: AnimatedRotation(
-                          turns: expanded ? 0.5 : 0,
-                          duration: const Duration(milliseconds: 160),
-                          child: prism.GlyphIcon(
-                            prism.Glyphs.caretDown,
-                            size: 15,
-                            fill: 1,
-                            color: expanded
-                                ? scheme.onPrimaryContainer
-                                : scheme.onSurface,
-                          ),
-                        ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: prism.AppTextStyle.caption1
+                            .of(context, emphasized: true)
+                            .copyWith(color: scheme.onSurfaceVariant),
                       ),
                     ],
                   ),
                 ),
               ),
-            ),
+              const SizedBox(width: 8),
+              Text(
+                type,
+                style: prism.AppTextStyle.caption1
+                    .of(context, emphasized: true)
+                    .copyWith(color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                width: 30,
+                height: 30,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: inset, shape: BoxShape.circle),
+                child: AnimatedRotation(
+                  turns: expanded ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 160),
+                  child: prism.GlyphIcon(
+                    prism.Glyphs.caretDown,
+                    size: 15,
+                    fill: 1,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+            ],
           ),
-          if (actions != null)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: 8),
-              child: Center(child: actions),
-            ),
-        ],
+        ),
       ),
     );
   }

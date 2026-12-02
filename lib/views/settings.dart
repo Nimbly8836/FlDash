@@ -126,6 +126,21 @@ class SettingsPage extends ConsumerWidget {
           ),
         ),
         ListTile(
+          title: const Text('测速超时'),
+          subtitle: Wrap(
+            spacing: 8,
+            children: [
+              for (final ms in testTimeouts)
+                ChoiceChip(
+                  label: Text('${ms ~/ 1000} 秒'),
+                  selected: ref.watch(testTimeoutProvider) == ms,
+                  onSelected: (_) =>
+                      ref.read(testTimeoutProvider.notifier).save(ms),
+                ),
+            ],
+          ),
+        ),
+        ListTile(
           title: const Text('延迟测试 URL'),
           subtitle: Text(testUrl),
           trailing: const Icon(Icons.edit_outlined),

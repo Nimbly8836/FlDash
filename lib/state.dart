@@ -214,6 +214,22 @@ final memoryProvider = StreamProvider.autoDispose<num?>((ref) {
       : api.foregroundUpdates('memory').map((data) => data?['inuse'] as num?);
 });
 
+const testTimeouts = [2000, 5000, 10000];
+final testTimeoutProvider = NotifierProvider<TestTimeout, int>(TestTimeout.new);
+
+class TestTimeout extends Notifier<int> {
+  @override
+  int build() {
+    final value = int.tryParse(readSetting('testTimeoutMs') ?? '');
+    return value != null && testTimeouts.contains(value) ? value : 5000;
+  }
+
+  void save(int value) {
+    state = value;
+    writeSetting('testTimeoutMs', '$value');
+  }
+}
+
 final testUrlProvider = NotifierProvider<TestUrl, String>(TestUrl.new);
 
 class TestUrl extends Notifier<String> {

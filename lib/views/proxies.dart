@@ -67,6 +67,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
           n.name,
           ref.read(testUrlProvider),
           provider: n.provider,
+          timeoutMs: ref.read(testTimeoutProvider),
         );
         if (mounted) _delays[key] = data['delay'] as int? ?? -1;
       } on MihomoException catch (e) {
@@ -82,7 +83,11 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
     setState(() {});
     final api = ref.read(mihomoProvider);
     await runAction(context, () async {
-      final data = await api.groupDelay(name, ref.read(testUrlProvider));
+      final data = await api.groupDelay(
+        name,
+        ref.read(testUrlProvider),
+        timeoutMs: ref.read(testTimeoutProvider),
+      );
       if (!mounted) return;
       for (final n in members) {
         final d = data[n.name] as int?;
@@ -107,8 +112,13 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
     if (mounted) setState(() => _selecting.remove(group));
   }
 
-  Widget _grid(List<ProxyNode> nodes, {String? group, Json? details}) {
-    if (nodes.isEmpty) {
+  Widget _grid(
+    List<ProxyNode> nodes, {
+    String? group,
+    Json? details,
+    List<Widget> actions = const [],
+  }) {
+    if (nodes.isEmpty && actions.isEmpty) {
       return const SliverToBoxAdapter(child: PageMessage('没有匹配的节点'));
     }
     final selectable = const [
@@ -126,9 +136,10 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
           mainAxisSpacing: 8,
           crossAxisSpacing: 8,
         ),
-        itemCount: nodes.length,
+        itemCount: nodes.length + actions.length,
         itemBuilder: (_, i) {
-          final n = nodes[i];
+          if (i < actions.length) return actions[i];
+          final n = nodes[i - actions.length];
           return _ProxyCard(
             proxy: n,
             selected: details?['now'] == n.name,
@@ -351,25 +362,22 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
                     ),
                     group: g,
                     details: entries[g] as Json,
-                  ),
-                  actions: (g) => Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
+                    actions: [
                       if (entries[g]['type'] != 'Relay')
-                        IconButton(
-                          tooltip: '测试策略组延迟',
+                        _GroupAction(
+                          label: _busyGroups.contains(g) ? '测速中…' : '整组测速',
                           onPressed: _busyGroups.contains(g)
                               ? null
                               : () => _testGroup(g, members(g)),
-                          icon: const prism.GlyphIcon(AppGlyphs.speed),
+                          glyph: AppGlyphs.speed,
                         ),
                       if ('${entries[g]['fixed'] ?? ''}'.isNotEmpty)
-                        IconButton(
-                          tooltip: '恢复自动选择',
+                        _GroupAction(
+                          label: '恢复自动选择',
                           onPressed: _selecting.contains(g)
                               ? null
                               : () => _select(g, null),
-                          icon: const Icon(Icons.push_pin_outlined),
+                          glyph: prism.Glyphs.pin,
                         ),
                     ],
                   ),
@@ -399,6 +407,39 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
           ),
         ),
       ],
+    );
+  }
+}
+
+class _GroupAction extends StatelessWidget {
+  const _GroupAction({
+    required this.label,
+    required this.glyph,
+    required this.onPressed,
+  });
+  final String label;
+  final prism.Glyph glyph;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = prism.Theme.of(context).colorScheme;
+    return prism.Card(
+      radius: prism.AppCorner.lg,
+      onPressed: onPressed,
+      fill: prism.SurfaceLevel.block.colorOf(colors),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        spacing: 4,
+        children: [
+          prism.GlyphIcon(glyph, size: 20, color: colors.primary),
+          Text(
+            label,
+            style: prism.AppTextStyle.footnote.of(context, emphasized: true),
+          ),
+        ],
+      ),
     );
   }
 }

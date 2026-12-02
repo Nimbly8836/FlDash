@@ -242,6 +242,7 @@ rules:
             expect(button('已连接', exact=True)).to_be_visible()
             page.set_viewport_size({'width': 1200, 'height': 1700})
             nav('设置')
+            page.get_by_role('checkbox', name='2 秒', exact=True).click()
             button('延迟测试 URL').click()
             page.get_by_role('textbox').fill(f'{fixture}/ping')
             button('保存', exact=True).click()
@@ -292,14 +293,25 @@ rules:
             expect(button('测试策略组 测试策略组 Selector')).to_have_count(0)
             mutation('GET', 'proxies/DIRECT/delay', button('DIRECT DIRECT Direct').click)
             view('节点', '策略组')
-            button('测试策略组，DIRECT，Selector').click()
+            group_header = button('测试策略组，DIRECT，Selector')
+            header_before = group_header.bounding_box()
+            expect(button('整组测速', exact=True)).to_have_count(0)
+            group_header.click()
+            group_test = button('整组测速', exact=True)
+            expect(group_test).to_be_visible()
+            header_after = group_header.bounding_box()
+            assert header_before['x'] == header_after['x'] and header_before['width'] == header_after['width']
+            assert group_test.bounding_box()['y'] >= header_after['y'] + header_after['height']
+            page.mouse.move(0, 0)
+            page.wait_for_timeout(800)  # let the pointer tooltip fade before capturing the layout
             expect(page.get_by_role('textbox', name='搜索组内成员')).to_have_count(0)
             expect(button('全部协议')).to_have_count(0)
             expect(button('排序：默认')).to_have_count(0)
             page.screenshot(path=ROOT / 'build/proxy-group-expanded.png')
             mutation('PUT', 'proxies/', button('REJECT REJECT Reject').click)
             assert api('proxies')['proxies']['测试策略组']['now'] == 'REJECT'
-            mutation('GET', 'group/', button('测试策略组延迟').click)
+            with page.expect_request(lambda r: '/group/' in r.url and 'timeout=2000' in r.url):
+                mutation('GET', 'group/', group_test.click)
             button('测试策略组，REJECT，Selector').click()
             expect(button('REJECT REJECT Reject')).to_have_count(0)
             button('订阅策略组，Provider node，Selector').click()
