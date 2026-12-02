@@ -12,13 +12,39 @@ import 'filtering.dart';
 import 'proxy_groups.dart';
 
 class ProxiesPage extends ConsumerStatefulWidget {
-  const ProxiesPage({super.key});
+  const ProxiesPage({super.key, required this.header});
+  final Widget Function(Widget title, List<Widget> actions) header;
   @override
   ConsumerState<ProxiesPage> createState() => _ProxiesPageState();
 }
 
-class _ProxiesPageState extends ConsumerState<ProxiesPage> {
+class _ProxiesPageState extends ConsumerState<ProxiesPage>
+    with SingleTickerProviderStateMixin {
+  static const _sections = ['策略组', '节点', '代理提供者'];
+  late final TabController _tabs;
+  int _section = 0;
+  bool _searching = false;
+  String _kind = '全部';
   List<String> _terms = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _tabs = TabController(length: _sections.length, vsync: this)
+      ..addListener(_syncSection);
+  }
+
+  void _syncSection() {
+    if (_section != _tabs.index) setState(() => _section = _tabs.index);
+  }
+
+  @override
+  void dispose() {
+    _tabs.removeListener(_syncSection);
+    _tabs.dispose();
+    super.dispose();
+  }
+
   late NodeOrder _order =
       NodeOrder.values
           .where((v) => v.name == readSetting('nodeOrder'))
@@ -149,133 +175,230 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage> {
     ];
     List<ProxyNode> apply(Iterable<ProxyNode> items, List<String> terms) =>
         visibleNodes(items, terms, _order, _hide, _delays);
-    return DefaultTabController(
-      length: 3,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 8, 0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: SearchBox(
-                    (q) => setState(() => _terms = proxyTerms(q)),
-                    hint: '搜索组、节点或提供者（空格分词）',
-                  ),
-                ),
-                PopupMenuButton<String>(
-                  tooltip: '代理显示设置',
-                  icon: const Icon(Icons.tune),
-                  onSelected: (v) => setState(() {
-                    if (v == 'hide') {
-                      _hide = !_hide;
-                      writeSetting('hideFailed', '$_hide');
-                    } else {
-                      _order = NodeOrder.values.byName(v);
-                      writeSetting('nodeOrder', v);
-                    }
-                  }),
-                  itemBuilder: (_) => [
-                    for (final s in NodeOrder.values)
-                      CheckedPopupMenuItem(
-                        value: s.name,
-                        checked: s == _order,
-                        child: Text(s.label),
+    final groups = orderedProxyGroups(entries);
+    final kinds = {
+      for (final g in groups)
+        g: (entries[g]['all'] as List).any((n) => entries[n]?['all'] is List)
+            ? '策略组'
+            : '节点组',
+    };
+    final kind = kinds.values.toSet().length > 1 ? _kind : '全部';
+    final matched = groups
+        .where(
+          (g) =>
+              proxyMatch(g, _terms) ||
+              (entries[g]['all'] as List).whereType<String>().any(
+                (n) => proxyMatch(n, _terms),
+              ),
+        )
+        .toList();
+    return Column(
+      children: [
+        widget.header(
+          Align(
+            alignment: Alignment.centerLeft,
+            child: prism.PopupAnchor(
+              targetBuilder: (open) => prism.TextButton(
+                onPressed: open,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 4,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        _sections[_section],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: prism.AppTextStyle.title2.of(
+                          context,
+                          emphasized: true,
+                        ),
                       ),
-                    const PopupMenuDivider(),
-                    CheckedPopupMenuItem(
-                      value: 'hide',
-                      checked: _hide,
-                      child: const Text('隐藏不可用节点'),
                     ),
+                    const prism.GlyphIcon(AppGlyphs.chevronDown, size: 14),
                   ],
                 ),
-                IconButton(
-                  tooltip: '刷新代理',
-                  icon: const prism.GlyphIcon(AppGlyphs.refresh),
-                  onPressed: () {
-                    ref.invalidate(proxiesProvider);
-                    ref.invalidate(providersProvider('proxies'));
-                  },
-                ),
-              ],
+              ),
+              popupBuilder: (_) => prism.PopupMenu(
+                items: [
+                  for (final (i, section) in _sections.indexed)
+                    prism.PopupMenuItem(
+                      label: section,
+                      checked: _section == i,
+                      glyph: [
+                        AppGlyphs.nodeGroup,
+                        AppGlyphs.proxies,
+                        AppGlyphs.resources,
+                      ][i],
+                      onPressed: () => _tabs.animateTo(i),
+                    ),
+                ],
+              ),
             ),
           ),
-          const TabBar(
-            tabs: [
-              Tab(text: '策略组'),
-              Tab(text: '节点'),
-              Tab(text: '代理提供者'),
-            ],
-          ),
-          if (providers.hasError) const Text('无法读取代理提供者'),
-          Expanded(
-            child: TabBarView(
-              children: [
-                DataView(
-                  source,
-                  retry: () => ref.invalidate(proxiesProvider),
-                  builder: (_) => ProxyGroups(
-                    entries: entries,
-                    terms: _terms,
-                    memberSliver: (g) => _grid(
-                      apply(
-                        members(g),
-                        proxyMatch(g, _terms) ? const [] : _terms,
-                      ),
-                      group: g,
-                      details: entries[g] as Json,
-                    ),
-                    actions: (g) => Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (entries[g]['type'] != 'Relay')
-                          IconButton(
-                            tooltip: '测试策略组延迟',
-                            onPressed: _busyGroups.contains(g)
-                                ? null
-                                : () => _testGroup(g, members(g)),
-                            icon: const prism.GlyphIcon(AppGlyphs.speed),
-                          ),
-                        if ('${entries[g]['fixed'] ?? ''}'.isNotEmpty)
-                          IconButton(
-                            tooltip: '恢复自动选择',
-                            onPressed: _selecting.contains(g)
-                                ? null
-                                : () => _select(g, null),
-                            icon: const Icon(Icons.push_pin_outlined),
+          [
+            prism.IconButton(
+              tooltip: _searching ? '结束搜索' : '搜索代理',
+              icon: prism.GlyphIcon(
+                _searching ? AppGlyphs.close : AppGlyphs.search,
+              ),
+              onPressed: () => setState(() {
+                _searching = !_searching;
+                if (!_searching) _terms = [];
+              }),
+            ),
+            prism.PopupAnchor(
+              targetBuilder: (open) => prism.IconButton(
+                tooltip: '代理显示设置',
+                onPressed: open,
+                icon: prism.GlyphIcon(
+                  AppGlyphs.more,
+                  color:
+                      _hide ||
+                          _order != NodeOrder.natural ||
+                          (_section == 0 && kind != '全部')
+                      ? prism.Theme.of(context).colorScheme.primary
+                      : null,
+                ),
+              ),
+              popupBuilder: (_) => prism.PopupMenu(
+                items: [
+                  if (_section == 0 && kinds.values.toSet().length > 1)
+                    prism.PopupMenuItem(
+                      glyph: AppGlyphs.filter,
+                      label: '分组筛选',
+                      detail: kind,
+                      subItems: [
+                        for (final k in ['全部', '策略组', '节点组'])
+                          prism.PopupMenuItem(
+                            label: k,
+                            detail:
+                                '${k == '全部' ? matched.length : matched.where((g) => kinds[g] == k).length}',
+                            checked: kind == k,
+                            onPressed: () => setState(() => _kind = k),
                           ),
                       ],
                     ),
-                  ),
-                ),
-                DataView(
-                  source,
-                  retry: () => ref.invalidate(proxiesProvider),
-                  builder: (_) => CustomScrollView(
-                    slivers: [
-                      _grid(
-                        apply(
-                          nodes.where((n) => n.details['all'] is! List),
-                          _terms,
+                  prism.PopupMenuItem(
+                    glyph: AppGlyphs.sort,
+                    label: '节点排序',
+                    detail: _order.label,
+                    subItems: [
+                      for (final s in NodeOrder.values)
+                        prism.PopupMenuItem(
+                          label: s.label,
+                          checked: _order == s,
+                          onPressed: () => setState(() {
+                            _order = s;
+                            writeSetting('nodeOrder', s.name);
+                          }),
                         ),
-                      ),
+                    ],
+                  ),
+                  prism.PopupMenuItem(
+                    glyph: AppGlyphs.eyeOff,
+                    label: '隐藏不可用节点',
+                    checked: _hide,
+                    onPressed: () => setState(() {
+                      _hide = !_hide;
+                      writeSetting('hideFailed', '$_hide');
+                    }),
+                  ),
+                  prism.PopupMenuItem(
+                    glyph: AppGlyphs.refresh,
+                    label: '刷新代理',
+                    section: const prism.PopupMenuSection(),
+                    onPressed: () {
+                      ref.invalidate(proxiesProvider);
+                      ref.invalidate(providersProvider('proxies'));
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (_searching)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            child: prism.SearchField(
+              autofocus: true,
+              hintText: '搜索组、节点或提供者（空格分词）',
+              fill: prism.SurfaceLevel.block.colorOf(
+                prism.Theme.of(context).colorScheme,
+              ),
+              onChanged: (q) => setState(() => _terms = proxyTerms(q)),
+            ),
+          ),
+        if (providers.hasError) const Text('无法读取代理提供者'),
+        Expanded(
+          child: TabBarView(
+            controller: _tabs,
+            children: [
+              DataView(
+                source,
+                retry: () => ref.invalidate(proxiesProvider),
+                builder: (_) => ProxyGroups(
+                  entries: entries,
+                  groups: matched
+                      .where((g) => kind == '全部' || kinds[g] == kind)
+                      .toList(),
+                  terms: _terms,
+                  memberSliver: (g) => _grid(
+                    apply(
+                      members(g),
+                      proxyMatch(g, _terms) ? const [] : _terms,
+                    ),
+                    group: g,
+                    details: entries[g] as Json,
+                  ),
+                  actions: (g) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (entries[g]['type'] != 'Relay')
+                        IconButton(
+                          tooltip: '测试策略组延迟',
+                          onPressed: _busyGroups.contains(g)
+                              ? null
+                              : () => _testGroup(g, members(g)),
+                          icon: const prism.GlyphIcon(AppGlyphs.speed),
+                        ),
+                      if ('${entries[g]['fixed'] ?? ''}'.isNotEmpty)
+                        IconButton(
+                          tooltip: '恢复自动选择',
+                          onPressed: _selecting.contains(g)
+                              ? null
+                              : () => _select(g, null),
+                          icon: const Icon(Icons.push_pin_outlined),
+                        ),
                     ],
                   ),
                 ),
-                ProviderList(
-                  kind: 'proxies',
-                  terms: _terms,
-                  filterNodes: (name, items) => apply(
-                    items,
-                    proxyMatch(name, _terms) ? const [] : _terms,
-                  ),
+              ),
+              DataView(
+                source,
+                retry: () => ref.invalidate(proxiesProvider),
+                builder: (_) => CustomScrollView(
+                  slivers: [
+                    _grid(
+                      apply(
+                        nodes.where((n) => n.details['all'] is! List),
+                        _terms,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              ProviderList(
+                kind: 'proxies',
+                terms: _terms,
+                filterNodes: (name, items) =>
+                    apply(items, proxyMatch(name, _terms) ? const [] : _terms),
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

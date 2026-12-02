@@ -160,6 +160,37 @@ class _ShellState extends ConsumerState<_Shell> {
         ? '已连接'
         : '等待实时数据';
     final colors = Theme.of(context).colorScheme;
+    Widget header(Widget title, List<Widget> actions) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 12, 4),
+      child: Row(
+        spacing: desktop ? 8 : 2,
+        children: [
+          Expanded(child: title),
+          ...actions,
+          if (!desktop)
+            ControllerSwitcher(
+              compact: true,
+              manage: () => setState(() => _index = 5),
+            ),
+          TextButton.icon(
+            onPressed: _edit,
+            label: Text(status),
+            icon: Icon(live ? Icons.link : Icons.link_off, size: 18),
+            style: TextButton.styleFrom(
+              foregroundColor: live ? colors.primary : colors.onSurfaceVariant,
+            ),
+          ),
+          if (actions.isEmpty)
+            IconButton(
+              tooltip: '重试 API 连接',
+              onPressed: version.isLoading
+                  ? null
+                  : () => ref.invalidate(versionProvider),
+              icon: const prism.GlyphIcon(AppGlyphs.refresh),
+            ),
+        ],
+      ),
+    );
     final Widget page = switch (_index) {
       0 => DashboardPage(
         editController: _edit,
@@ -183,7 +214,7 @@ class _ShellState extends ConsumerState<_Shell> {
                 child: const Text('设置 Controller'),
               ),
       ),
-      1 => const ProxiesPage(),
+      1 => ProxiesPage(header: header),
       2 => const ConnectionsPage(),
       3 => const RulesPage(),
       _ => const LogsPage(),
@@ -223,50 +254,19 @@ class _ShellState extends ConsumerState<_Shell> {
             Expanded(
               child: Column(
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 12, 4),
-                    child: Row(
-                      spacing: 8,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _nav[_index].$1,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: prism.AppTextStyle.title2.of(
-                              context,
-                              emphasized: true,
-                            ),
-                          ),
+                  if (_index != 1 || online == null)
+                    header(
+                      Text(
+                        _nav[_index].$1,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: prism.AppTextStyle.title2.of(
+                          context,
+                          emphasized: true,
                         ),
-                        if (!desktop)
-                          ControllerSwitcher(
-                            compact: true,
-                            manage: () => setState(() => _index = 5),
-                          ),
-                        TextButton.icon(
-                          onPressed: _edit,
-                          label: Text(status),
-                          icon: Icon(
-                            live ? Icons.link : Icons.link_off,
-                            size: 18,
-                          ),
-                          style: TextButton.styleFrom(
-                            foregroundColor: live
-                                ? colors.primary
-                                : colors.onSurfaceVariant,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: '重试 API 连接',
-                          onPressed: version.isLoading
-                              ? null
-                              : () => ref.invalidate(versionProvider),
-                          icon: const prism.GlyphIcon(AppGlyphs.refresh),
-                        ),
-                      ],
+                      ),
+                      const [],
                     ),
-                  ),
                   Expanded(
                     child: KeyedSubtree(
                       key: ObjectKey(controller),
