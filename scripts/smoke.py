@@ -213,9 +213,13 @@ rules:
             page.set_viewport_size({'width': 375, 'height': 800})
             expect(button('已连接', exact=True)).to_be_visible()
             page.screenshot(path=ROOT / 'build/dashboard-mobile.png', full_page=True)
+            def view(current, target):
+                button(current, exact=True).click()
+                button(target, exact=True).or_(page.get_by_role('checkbox', name=target, exact=True)).click()
+
             nav('规则')
-            expect(page.get_by_role('tabpanel')).to_contain_text('example.test')
-            page.get_by_role('tab', name='Rule Provider').click()
+            expect(page.locator('flt-semantics-host')).to_contain_text('example.test')
+            view('规则', 'Rule Provider')
             mutation('PUT', 'providers/rules/smoke-rules', button('更新 smoke-rules').click)
             page.set_viewport_size({'width': 1200, 'height': 850})
             nav('设置')
@@ -235,7 +239,7 @@ rules:
             button('保存并连接', exact=True).click()
             expect(button('未连接', exact=True)).to_be_visible()
             button('切换后端').click()
-            page.get_by_role('menuitem', name='当前 Mihomo').click()
+            button('当前 Mihomo').or_(page.get_by_role('menuitem', name='当前 Mihomo')).first.click()
             expect(button('已连接', exact=True)).to_be_visible()
             page.reload()
             semantics(page)
@@ -260,9 +264,6 @@ rules:
             assert api('configs')['port'] == http_port
             page.set_viewport_size({'width': 1200, 'height': 850})
             nav('代理')
-            def view(current, target):
-                button(current, exact=True).click()
-                button(target, exact=True).or_(page.get_by_role('checkbox', name=target, exact=True)).click()
 
             expect(button('策略组', exact=True)).to_be_visible()
             expect(page.get_by_role('textbox', name='搜索组、节点或提供者（空格分词）')).to_have_count(0)
@@ -328,13 +329,14 @@ rules:
             button('恢复日志').click()
             nav('连接')
             button('排序：默认').click()
-            page.get_by_role('menuitemcheckbox', name='下载速度').or_(page.get_by_role('menuitem', name='下载速度')).click()
+            button('下载速度', exact=True).or_(page.get_by_role('menuitemcheckbox', name='下载速度')).or_(page.get_by_role('menuitem', name='下载速度')).click()
             expect(button('排序：下载速度')).to_be_visible()
             # Keep one real request open through the local proxy so the UI can close it.
             with socket.create_connection(('127.0.0.1', proxy_port), timeout=5) as client:
                 client.sendall(f'GET {fixture}/hold HTTP/1.1\r\nHost: 127.0.0.1:{site.server_port}\r\n\r\n'.encode())
                 assert READY.wait(5), 'Proxy request did not reach the fixture'
                 expect(button('关闭连接 127.0.0.1:')).to_be_visible()
+                button('搜索连接').click()
                 page.get_by_role('textbox', name='搜索域名、IP、规则或链路').click()
                 page.keyboard.type('127.0.0.1', delay=20)
                 button('关闭匹配', exact=True).click()

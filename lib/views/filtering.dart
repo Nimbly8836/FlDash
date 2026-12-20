@@ -103,6 +103,59 @@ List<String> connectionValues(Json row, String field) {
   return [value == null || value == '' ? '—' : value.toString()];
 }
 
+bool ruleMatches(Json rule, String query) {
+  if (query.isEmpty) return true;
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  return [
+    rule['payload'],
+    rule['proxy'],
+    rule['type'],
+  ].any((v) => v != null && v.toString().toLowerCase().contains(q));
+}
+
+bool hasHiddenProxyGroups(Json entries) => entries.values.any(
+  (v) => v is Json && v['all'] is List && v['hidden'] == true,
+);
+
+List<String> orderedProxyGroups(Json entries, {bool includeHidden = false}) {
+  final groups = entries.entries
+      .where(
+        (e) =>
+            e.value is Json &&
+            e.value['all'] is List &&
+            (includeHidden || e.value['hidden'] != true),
+      )
+      .map((e) => e.key)
+      .toSet();
+  final order = (entries['GLOBAL'] as Json?)?['all'] as List? ?? [];
+  return <String>{
+    ...order.whereType<String>().where(
+      (n) => n != 'GLOBAL' && groups.contains(n),
+    ),
+    ...groups.where((n) => n != 'GLOBAL'),
+    if (groups.contains('GLOBAL')) 'GLOBAL',
+  }.toList();
+}
+
+List<String> resolveProxyChain(Json entries, String group) {
+  final chain = <String>[];
+  final seen = <String>{group};
+  var current = entries[group] as Json?;
+  while (current != null) {
+    final now = current['now'] as String?;
+    if (now == null || now.isEmpty || !seen.add(now)) break;
+    chain.add(now);
+    final next = entries[now];
+    if (next is Json && next['all'] is List) {
+      current = next;
+    } else {
+      break;
+    }
+  }
+  return chain;
+}
+
 typedef ColumnFilters = Map<String, Set<String>>;
 bool connectionMatches(
   Json row,

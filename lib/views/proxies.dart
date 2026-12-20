@@ -1,5 +1,5 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/icons/icons.dart' as prism;
 import 'package:prism_ui/prism_ui.dart' as prism;
 
@@ -12,8 +12,10 @@ import 'filtering.dart';
 import 'proxy_groups.dart';
 
 class ProxiesPage extends ConsumerStatefulWidget {
-  const ProxiesPage({super.key, required this.header});
+  const ProxiesPage({super.key, required this.header, this.searchTrigger = 0});
   final Widget Function(Widget title, List<Widget> actions) header;
+  final int searchTrigger;
+
   @override
   ConsumerState<ProxiesPage> createState() => _ProxiesPageState();
 }
@@ -25,6 +27,8 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
   int _section = 0;
   bool _searching = false;
   String _kind = '全部';
+  String _protocol = '全部';
+  String? _selectedTabGroup;
   List<String> _terms = [];
 
   @override
@@ -32,6 +36,14 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
     super.initState();
     _tabs = TabController(length: _sections.length, vsync: this)
       ..addListener(_syncSection);
+  }
+
+  @override
+  void didUpdateWidget(ProxiesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.searchTrigger != oldWidget.searchTrigger) {
+      setState(() => _searching = true);
+    }
   }
 
   void _syncSection() {
@@ -51,6 +63,9 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
           .firstOrNull ??
       NodeOrder.natural;
   late bool _hide = readSetting('hideFailed') == 'true';
+  late bool _showHidden = readSetting('showHiddenGroups') == 'true';
+  late bool _tabLayout = readSetting('proxyGroupLayout') == 'tabs';
+  bool _testingAll = false;
   final _delays = <NodeKey, int>{};
   final _testing = <NodeKey>{};
   final _busyGroups = <String>{};
@@ -76,6 +91,21 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
       }
     });
     if (mounted) setState(() => _testing.remove(key));
+  }
+
+  Future<void> _testAllNodes(List<ProxyNode> list) async {
+    if (_testingAll || list.isEmpty) return;
+    setState(() => _testingAll = true);
+    final queue = [...list.where((n) => n.details.isNotEmpty)];
+    Future<void> worker() async {
+      while (mounted && queue.isNotEmpty) {
+        final node = queue.removeAt(0);
+        await _test(node);
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 6; i++) worker()]);
+    if (mounted) setState(() => _testingAll = false);
   }
 
   Future<void> _testGroup(String name, List<ProxyNode> members) async {
@@ -119,7 +149,9 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
     List<Widget> actions = const [],
   }) {
     if (nodes.isEmpty && actions.isEmpty) {
-      return const SliverToBoxAdapter(child: PageMessage('没有匹配的节点'));
+      return const SliverToBoxAdapter(
+        child: PageMessage('没有匹配的节点', glyph: AppGlyphs.proxies),
+      );
     }
     final selectable = const [
       'Selector',
@@ -158,6 +190,104 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
     );
   }
 
+  Widget _buildTabGroupsView(
+    BuildContext context,
+    Json entries,
+    List<String> visibleGroups,
+    List<ProxyNode> Function(String) members,
+    List<ProxyNode> Function(Iterable<ProxyNode>, List<String>) apply,
+  ) {
+    if (visibleGroups.isEmpty) {
+      return const PageMessage('没有匹配的策略组', glyph: AppGlyphs.nodeGroup);
+    }
+    final active = visibleGroups.contains(_selectedTabGroup)
+        ? _selectedTabGroup!
+        : visibleGroups.first;
+    final details = entries[active] as Json;
+    final groupMembers = members(active);
+    final chain = resolveProxyChain(entries, active);
+    final scheme = prism.Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 46,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+            itemCount: visibleGroups.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (_, i) {
+              final g = visibleGroups[i];
+              return prism.Chip(
+                label: g,
+                selected: g == active,
+                onPressed: () => setState(() => _selectedTabGroup = g),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              prism.TonalChip(
+                label: '${details['type'] ?? ''}',
+                color: prism.SurfaceLevel.block.colorOf(scheme),
+                foregroundColor: scheme.onSurfaceVariant,
+              ),
+              if (chain.isNotEmpty)
+                prism.TonalChip(
+                  label: chain.join(' → '),
+                  color: scheme.primaryContainer,
+                  foregroundColor: scheme.onPrimaryContainer,
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: CustomScrollView(
+            slivers: [
+              _grid(
+                apply(
+                  groupMembers,
+                  proxyMatch(active, _terms) ? const [] : _terms,
+                ),
+                group: active,
+                details: details,
+                actions: _groupActions(active, details, groupMembers),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _groupActions(
+    String g,
+    Json details,
+    List<ProxyNode> groupMembers,
+  ) => [
+    if (details['type'] != 'Relay')
+      _GroupAction(
+        label: _busyGroups.contains(g) ? '测速中…' : '整组测速',
+        onPressed: _busyGroups.contains(g)
+            ? null
+            : () => _testGroup(g, groupMembers),
+        glyph: AppGlyphs.speed,
+      ),
+    if ('${details['fixed'] ?? ''}'.isNotEmpty)
+      _GroupAction(
+        label: '恢复自动选择',
+        onPressed: _selecting.contains(g) ? null : () => _select(g, null),
+        glyph: prism.Glyphs.pin,
+      ),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final source = ref.watch(proxiesProvider);
@@ -186,7 +316,18 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
     ];
     List<ProxyNode> apply(Iterable<ProxyNode> items, List<String> terms) =>
         visibleNodes(items, terms, _order, _hide, _delays);
-    final groups = orderedProxyGroups(entries);
+
+    int? groupDelay(String group) {
+      final chain = resolveProxyChain(entries, group);
+      final targetName = chain.lastOrNull;
+      if (targetName == null) return null;
+      final node = byName[targetName];
+      if (node == null) return null;
+      return nodeDelay(node, _delays);
+    }
+
+    final hasHidden = hasHiddenProxyGroups(entries);
+    final groups = orderedProxyGroups(entries, includeHidden: _showHidden);
     final kinds = {
       for (final g in groups)
         g: (entries[g]['all'] as List).any((n) => entries[n]?['all'] is List)
@@ -203,6 +344,32 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
               ),
         )
         .toList();
+    final visibleGroups = matched
+        .where((g) => kind == '全部' || kinds[g] == kind)
+        .toList();
+
+    final leafNodes = nodes.where((n) => n.details['all'] is! List).toList();
+    final protocols =
+        leafNodes
+            .map((n) => n.details['type'] as String?)
+            .nonNulls
+            .toSet()
+            .toList()
+          ..sort();
+    final activeProtocol = protocols.contains(_protocol) ? _protocol : '全部';
+    final visibleLeafNodes = apply(
+      leafNodes.where(
+        (n) => activeProtocol == '全部' || n.details['type'] == activeProtocol,
+      ),
+      _terms,
+    );
+
+    final settingsActive =
+        _hide ||
+        _order != NodeOrder.natural ||
+        (_section == 0 && (kind != '全部' || _tabLayout || _showHidden)) ||
+        (_section == 1 && activeProtocol != '全部');
+
     return Column(
       children: [
         widget.header(
@@ -258,22 +425,53 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
                 if (!_searching) _terms = [];
               }),
             ),
+            if (_section == 1)
+              prism.IconButton(
+                tooltip: _testingAll ? '正在测速…' : '测试全部可见节点',
+                onPressed: _testingAll || visibleLeafNodes.isEmpty
+                    ? null
+                    : () => _testAllNodes(visibleLeafNodes),
+                icon: _testingAll
+                    ? const prism.ActivityIndicator(size: 16)
+                    : const prism.GlyphIcon(AppGlyphs.speed),
+              ),
             prism.PopupAnchor(
               targetBuilder: (open) => prism.IconButton(
                 tooltip: '代理显示设置',
                 onPressed: open,
                 icon: prism.GlyphIcon(
                   AppGlyphs.more,
-                  color:
-                      _hide ||
-                          _order != NodeOrder.natural ||
-                          (_section == 0 && kind != '全部')
+                  color: settingsActive
                       ? prism.Theme.of(context).colorScheme.primary
                       : null,
                 ),
               ),
               popupBuilder: (_) => prism.PopupMenu(
                 items: [
+                  if (_section == 0)
+                    prism.PopupMenuItem(
+                      glyph: AppGlyphs.dashboard,
+                      label: '策略组视图',
+                      detail: _tabLayout ? '标签页' : '折叠列表',
+                      subItems: [
+                        prism.PopupMenuItem(
+                          label: '折叠列表',
+                          checked: !_tabLayout,
+                          onPressed: () => setState(() {
+                            _tabLayout = false;
+                            writeSetting('proxyGroupLayout', 'list');
+                          }),
+                        ),
+                        prism.PopupMenuItem(
+                          label: '标签页',
+                          checked: _tabLayout,
+                          onPressed: () => setState(() {
+                            _tabLayout = true;
+                            writeSetting('proxyGroupLayout', 'tabs');
+                          }),
+                        ),
+                      ],
+                    ),
                   if (_section == 0 && kinds.values.toSet().length > 1)
                     prism.PopupMenuItem(
                       glyph: AppGlyphs.filter,
@@ -287,6 +485,28 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
                                 '${k == '全部' ? matched.length : matched.where((g) => kinds[g] == k).length}',
                             checked: kind == k,
                             onPressed: () => setState(() => _kind = k),
+                          ),
+                      ],
+                    ),
+                  if (_section == 1 && protocols.length > 1)
+                    prism.PopupMenuItem(
+                      glyph: AppGlyphs.filter,
+                      label: '协议筛选',
+                      detail: activeProtocol,
+                      subItems: [
+                        prism.PopupMenuItem(
+                          label: '全部',
+                          detail: '${leafNodes.length}',
+                          checked: activeProtocol == '全部',
+                          onPressed: () => setState(() => _protocol = '全部'),
+                        ),
+                        for (final p in protocols)
+                          prism.PopupMenuItem(
+                            label: p,
+                            detail:
+                                '${leafNodes.where((n) => n.details['type'] == p).length}',
+                            checked: activeProtocol == p,
+                            onPressed: () => setState(() => _protocol = p),
                           ),
                       ],
                     ),
@@ -315,6 +535,16 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
                       writeSetting('hideFailed', '$_hide');
                     }),
                   ),
+                  if (_section == 0 && (hasHidden || _showHidden))
+                    prism.PopupMenuItem(
+                      glyph: AppGlyphs.nodeGroup,
+                      label: '显示隐藏策略组',
+                      checked: _showHidden,
+                      onPressed: () => setState(() {
+                        _showHidden = !_showHidden;
+                        writeSetting('showHiddenGroups', '$_showHidden');
+                      }),
+                    ),
                   prism.PopupMenuItem(
                     glyph: AppGlyphs.refresh,
                     label: '刷新代理',
@@ -341,7 +571,16 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
               onChanged: (q) => setState(() => _terms = proxyTerms(q)),
             ),
           ),
-        if (providers.hasError) const Text('无法读取代理提供者'),
+        if (providers.hasError)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              '无法读取代理提供者',
+              style: prism.AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(color: prism.Theme.of(context).colorScheme.error),
+            ),
+          ),
         Expanded(
           child: TabBarView(
             controller: _tabs,
@@ -349,59 +588,46 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
               DataView(
                 source,
                 retry: () => ref.invalidate(proxiesProvider),
-                builder: (_) => ProxyGroups(
-                  entries: entries,
-                  groups: matched
-                      .where((g) => kind == '全部' || kinds[g] == kind)
-                      .toList(),
-                  terms: _terms,
-                  memberSliver: (g) => _grid(
-                    apply(
-                      members(g),
-                      proxyMatch(g, _terms) ? const [] : _terms,
-                    ),
-                    group: g,
-                    details: entries[g] as Json,
-                    actions: [
-                      if (entries[g]['type'] != 'Relay')
-                        _GroupAction(
-                          label: _busyGroups.contains(g) ? '测速中…' : '整组测速',
-                          onPressed: _busyGroups.contains(g)
-                              ? null
-                              : () => _testGroup(g, members(g)),
-                          glyph: AppGlyphs.speed,
+                builder: (_) => _tabLayout
+                    ? _buildTabGroupsView(
+                        context,
+                        entries,
+                        visibleGroups,
+                        members,
+                        apply,
+                      )
+                    : ProxyGroups(
+                        entries: entries,
+                        groups: visibleGroups,
+                        terms: _terms,
+                        delayOf: groupDelay,
+                        memberSliver: (g) => _grid(
+                          apply(
+                            members(g),
+                            proxyMatch(g, _terms) ? const [] : _terms,
+                          ),
+                          group: g,
+                          details: entries[g] as Json,
+                          actions: _groupActions(
+                            g,
+                            entries[g] as Json,
+                            members(g),
+                          ),
                         ),
-                      if ('${entries[g]['fixed'] ?? ''}'.isNotEmpty)
-                        _GroupAction(
-                          label: '恢复自动选择',
-                          onPressed: _selecting.contains(g)
-                              ? null
-                              : () => _select(g, null),
-                          glyph: prism.Glyphs.pin,
-                        ),
-                    ],
-                  ),
-                ),
+                      ),
               ),
               DataView(
                 source,
                 retry: () => ref.invalidate(proxiesProvider),
-                builder: (_) => CustomScrollView(
-                  slivers: [
-                    _grid(
-                      apply(
-                        nodes.where((n) => n.details['all'] is! List),
-                        _terms,
-                      ),
-                    ),
-                  ],
-                ),
+                builder: (_) =>
+                    CustomScrollView(slivers: [_grid(visibleLeafNodes)]),
               ),
               ProviderList(
                 kind: 'proxies',
                 terms: _terms,
                 filterNodes: (name, items) =>
                     apply(items, proxyMatch(name, _terms) ? const [] : _terms),
+                nodeGridBuilder: (_, items) => _grid(items),
               ),
             ],
           ),
@@ -458,9 +684,12 @@ class _ProxyCard extends StatelessWidget {
   final bool selected, pinned, testing;
   final int? delay;
   final VoidCallback? onTap, onTest;
+
   @override
   Widget build(BuildContext context) {
     final colors = prism.Theme.of(context).colorScheme;
+    final udp = proxy.details['udp'] == true;
+    final typeText = '${proxy.details['type'] ?? '—'}';
     return prism.Card(
       radius: prism.AppCorner.lg,
       enterActionsOnRight: true,
@@ -497,20 +726,32 @@ class _ProxyCard extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  '${proxy.details['type'] ?? '—'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: prism.AppTextStyle.footnote
-                      .of(context)
-                      .copyWith(color: colors.onSurfaceVariant),
+                child: Row(
+                  spacing: 4,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        typeText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: prism.AppTextStyle.footnote
+                            .of(context)
+                            .copyWith(color: colors.onSurfaceVariant),
+                      ),
+                    ),
+                    if (udp)
+                      ExcludeSemantics(
+                        child: prism.TonalChip(
+                          label: 'UDP',
+                          color: prism.SurfaceLevel.block.colorOf(colors),
+                          foregroundColor: colors.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (testing)
-                const SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+                const prism.ActivityIndicator(size: 16)
               else
                 prism.TextButton(
                   onPressed: onTest,

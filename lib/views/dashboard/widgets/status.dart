@@ -103,7 +103,7 @@ class ControllerStatusCard extends ConsumerWidget {
                       Text(
                         version.hasError
                             ? '${version.error}'
-                            : '内核版本  ${online ? version.value : '—'}',
+                            : '内核版本  ${online ? '${version.value!.version}${version.value!.meta ? ' (Meta)' : ''}' : '—'}',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: DashboardText.label(

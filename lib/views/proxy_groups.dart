@@ -1,25 +1,13 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:prism_ui/icons/icons.dart' as prism;
+import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../api/mihomo.dart';
+import '../ui/delay_color.dart';
 import 'common.dart';
 import 'filtering.dart';
 
-List<String> orderedProxyGroups(Json entries) {
-  final groups = entries.entries
-      .where((e) => e.value is Json && e.value['all'] is List)
-      .map((e) => e.key)
-      .toSet();
-  final order = (entries['GLOBAL'] as Json?)?['all'] as List? ?? [];
-  return <String>{
-    ...order.whereType<String>().where(
-      (n) => n != 'GLOBAL' && groups.contains(n),
-    ),
-    ...groups.where((n) => n != 'GLOBAL'),
-    if (groups.contains('GLOBAL')) 'GLOBAL',
-  }.toList();
-}
+export 'filtering.dart' show hasHiddenProxyGroups, orderedProxyGroups;
 
 class ProxyGroups extends StatefulWidget {
   const ProxyGroups({
@@ -28,10 +16,13 @@ class ProxyGroups extends StatefulWidget {
     required this.groups,
     required this.terms,
     required this.memberSliver,
+    this.delayOf,
   });
   final Json entries;
   final List<String> groups, terms;
   final Widget Function(String) memberSliver;
+  final int? Function(String group)? delayOf;
+
   @override
   State<ProxyGroups> createState() => _ProxyGroupsState();
 }
@@ -39,6 +30,7 @@ class ProxyGroups extends StatefulWidget {
 class _ProxyGroupsState extends State<ProxyGroups> {
   String? _expanded;
   final _closedMatches = <String>{};
+
   @override
   void didUpdateWidget(ProxyGroups old) {
     super.didUpdateWidget(old);
@@ -86,7 +78,9 @@ class _ProxyGroupsState extends State<ProxyGroups> {
                                 Expanded(
                                   child: _GroupHeader(
                                     name: n,
+                                    entries: entries,
                                     details: entries[n] as Json,
+                                    delay: widget.delayOf?.call(n),
                                     expanded: open(n),
                                     toggle: () => toggle(n),
                                   ),
@@ -111,27 +105,47 @@ class _ProxyGroupsState extends State<ProxyGroups> {
 class _GroupHeader extends StatelessWidget {
   const _GroupHeader({
     required this.name,
+    required this.entries,
     required this.details,
     required this.expanded,
     required this.toggle,
+    this.delay,
   });
   final String name;
+  final Json entries;
   final Json details;
   final bool expanded;
   final VoidCallback toggle;
+  final int? delay;
+
   @override
   Widget build(BuildContext context) {
     final scheme = prism.Theme.of(context).colorScheme;
+    final chain = resolveProxyChain(entries, name);
     final now = details['now'] as String? ?? '';
-    final subtitle = now.isEmpty
+    final subtitle = chain.length > 1
+        ? chain.join(' → ')
+        : now.isEmpty
+        ? '${(details['all'] as List).length} 个成员'
+        : now;
+    final semanticSubtitle = now.isEmpty
         ? '${(details['all'] as List).length} 个成员'
         : now;
     final type = details['type'] as String? ?? '';
+    final iconUrl = details['icon'] as String? ?? '';
     final inset = prism.SurfaceLevel.block.colorOf(scheme);
+    final initial = Text(
+      name.characters.take(1).toString().toUpperCase(),
+      style: prism.AppTextStyle.callout
+          .of(context, emphasized: true)
+          .copyWith(color: scheme.onSurface),
+    );
+    final hasNetworkIcon =
+        iconUrl.startsWith('http://') || iconUrl.startsWith('https://');
     return Semantics(
       button: true,
       expanded: expanded,
-      label: '$name，$subtitle，$type',
+      label: '$name，$semanticSubtitle，$type',
       onTap: toggle,
       child: ExcludeSemantics(
         child: prism.Card(
@@ -146,16 +160,20 @@ class _GroupHeader extends StatelessWidget {
                 width: 40,
                 height: 40,
                 alignment: Alignment.center,
+                clipBehavior: Clip.antiAlias,
                 decoration: ShapeDecoration(
                   color: inset,
                   shape: prism.AppShape.all(14),
                 ),
-                child: Text(
-                  name.characters.take(1).toString().toUpperCase(),
-                  style: prism.AppTextStyle.callout
-                      .of(context, emphasized: true)
-                      .copyWith(color: scheme.onSurface),
-                ),
+                child: hasNetworkIcon
+                    ? Image.network(
+                        iconUrl,
+                        width: 26,
+                        height: 26,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => initial,
+                      )
+                    : initial,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -187,6 +205,16 @@ class _GroupHeader extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
+              if (delay != null) ...[
+                Text(
+                  delay! < 0 ? '超时' : '$delay ms',
+                  style: prism.AppTextStyle.caption1
+                      .of(context, emphasized: true)
+                      .toTabular
+                      .copyWith(color: scheme.delayColor(delay)),
+                ),
+                const SizedBox(width: 6),
+              ],
               Text(
                 type,
                 style: prism.AppTextStyle.caption1

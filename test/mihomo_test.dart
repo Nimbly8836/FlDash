@@ -113,4 +113,78 @@ void main() {
       await expectLater(staticSite.version(), throwsA(isA<MihomoException>()));
     },
   );
+
+  test(
+    'supports Mihomo core ops, versionInfo meta flag, healthcheck, and DNS query',
+    () async {
+      final calls = <(String, String, String, Object?)>[];
+      final api = Mihomo(
+        Uri.parse('http://127.0.0.1:9090'),
+        'tok',
+        MockClient((request) async {
+          calls.add((
+            request.method,
+            request.url.path,
+            request.url.query,
+            request.body.isEmpty ? null : jsonDecode(request.body),
+          ));
+          if (request.url.path == '/version') {
+            return http.Response(
+              jsonEncode({'version': 'v1.19.34', 'meta': true}),
+              200,
+            );
+          }
+          if (request.url.path == '/dns/query') {
+            return http.Response(
+              jsonEncode({
+                'Status': 0,
+                'Answer': [
+                  {'name': 'example.com.', 'TTL': 60, 'data': '93.184.216.34'},
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('', 204);
+        }),
+      );
+
+      final info = await api.versionInfo();
+      expect(info.version, 'v1.19.34');
+      expect(info.meta, isTrue);
+
+      await api.reloadConfig();
+      await api.restartCore();
+      await api.updateGeo();
+      await api.flushFakeIpCache();
+      await api.flushDnsCache();
+      await api.upgradeCore();
+      await api.providerHealthcheck(
+        'sub-a',
+        'https://www.gstatic.com/generate_204',
+        timeoutMs: 3000,
+      );
+      final dns = await api.dnsQuery('example.com', type: 'AAAA');
+      expect(dns['Status'], 0);
+
+      expect(calls[1].$1, 'PUT');
+      expect(calls[1].$2, '/configs');
+      expect(calls[1].$3, 'force=true');
+      expect(calls[1].$4, {'path': '', 'payload': ''});
+      expect(calls[2], ('POST', '/restart', '', null));
+      expect(calls[3], ('POST', '/configs/geo', '', null));
+      expect(calls[4], ('POST', '/cache/fakeip/flush', '', null));
+      expect(calls[5], ('POST', '/cache/dns/flush', '', null));
+      expect(calls[6], ('POST', '/upgrade', '', null));
+      expect(calls[7].$1, 'GET');
+      expect(calls[7].$2, '/providers/proxies/sub-a/healthcheck');
+      expect(calls[7].$3, contains('timeout=3000'));
+      expect(calls[8], (
+        'GET',
+        '/dns/query',
+        'name=example.com&type=AAAA',
+        null,
+      ));
+    },
+  );
 }

@@ -134,8 +134,8 @@ final mihomoProvider = Provider((ref) {
 });
 
 // Confirm authentication before opening sockets or requesting page data.
-final versionProvider = FutureProvider(
-  (ref) => ref.watch(mihomoProvider).version(),
+final versionProvider = FutureProvider<VersionInfo>(
+  (ref) => ref.watch(mihomoProvider).versionInfo(),
 );
 final onlineClientProvider = Provider<Mihomo?>((ref) {
   final version = ref.watch(versionProvider);

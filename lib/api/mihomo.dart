@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 typedef Json = Map<String, dynamic>;
+typedef VersionInfo = ({String version, bool meta});
 
 Uri controllerUri(String input, Uri page) {
   final uri = Uri.tryParse(input.trim());
@@ -115,12 +116,60 @@ class Mihomo {
     );
   }
 
-  Future<String> version() async {
+  Future<void> upgradeCore() async {
+    await request(
+      ['upgrade'],
+      method: 'POST',
+      timeout: const Duration(minutes: 5),
+    );
+  }
+
+  Future<void> reloadConfig({bool force = true}) async {
+    await request(
+      ['configs'],
+      method: 'PUT',
+      query: {'force': '$force'},
+      body: const {'path': '', 'payload': ''},
+    );
+  }
+
+  Future<void> patchConfig(Json patch) async {
+    await request(['configs'], method: 'PATCH', body: patch);
+  }
+
+  Future<void> restartCore() async {
+    await request(['restart'], method: 'POST');
+  }
+
+  Future<void> updateGeo() async {
+    await request(
+      ['configs', 'geo'],
+      method: 'POST',
+      timeout: const Duration(minutes: 3),
+    );
+  }
+
+  Future<void> flushFakeIpCache() async {
+    await request(['cache', 'fakeip', 'flush'], method: 'POST');
+  }
+
+  Future<void> flushDnsCache() async {
+    await request(['cache', 'dns', 'flush'], method: 'POST');
+  }
+
+  Future<Json> dnsQuery(String name, {String type = 'A'}) =>
+      request(['dns', 'query'], query: {'name': name, 'type': type});
+
+  Future<VersionInfo> versionInfo() async {
     final data = await request(['version']);
     final version = data['version'];
-    if (version is String && version.isNotEmpty) return version;
+    if (version is String && version.isNotEmpty) {
+      return (version: version, meta: data['meta'] == true);
+    }
     throw const MihomoException('响应缺少内核版本，请检查 Controller 地址。');
   }
+
+  Future<String> version() async => (await versionInfo()).version;
 
   Future<Json> proxyDelay(
     String name,
@@ -133,6 +182,18 @@ class Mihomo {
         : ['providers', 'proxies', provider, name, 'healthcheck'],
     query: _delayQuery(url, timeoutMs),
   );
+
+  Future<void> providerHealthcheck(
+    String provider,
+    String url, {
+    required int timeoutMs,
+  }) async {
+    await request(
+      ['providers', 'proxies', provider, 'healthcheck'],
+      query: _delayQuery(url, timeoutMs),
+      timeout: const Duration(seconds: 30),
+    );
+  }
 
   Future<Json> groupDelay(String name, String url, {required int timeoutMs}) =>
       request(['group', name, 'delay'], query: _delayQuery(url, timeoutMs));
