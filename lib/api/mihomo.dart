@@ -6,6 +6,181 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 typedef Json = Map<String, dynamic>;
 typedef VersionInfo = ({String version, bool meta});
+typedef ControllerFromUrl = ({String? name, String address, String? secret});
+
+const _controllerQueryKeys = {
+  'host',
+  'hostname',
+  'port',
+  'secret',
+  'token',
+  'http',
+  'https',
+  'protocol',
+  'scheme',
+  'url',
+  'api',
+  'controller',
+  'label',
+  'name',
+};
+
+Map<String, String> _mergedUrlParams(Uri page) {
+  final params = <String, String>{...page.queryParameters};
+  final frag = page.fragment;
+  final q = frag.indexOf('?');
+  if (q >= 0 && q + 1 < frag.length) {
+    try {
+      params.addAll(Uri.splitQueryString(frag.substring(q + 1)));
+    } on FormatException {
+      // Ignore malformed query text inside hash fragments.
+    }
+  }
+  return params;
+}
+
+bool? _boolParam(String? raw) => switch (raw?.trim().toLowerCase()) {
+  '1' || 'true' || 'yes' => true,
+  '0' || 'false' || 'no' => false,
+  _ => null,
+};
+
+String _resolveUrlScheme(Map<String, String> params, Uri page) {
+  final proto = (params['protocol'] ?? params['scheme'])
+      ?.trim()
+      .toLowerCase()
+      .replaceAll(':', '');
+  if (proto == 'http' || proto == 'https') return proto!;
+  final httpsFlag = _boolParam(params['https']);
+  if (httpsFlag != null) return httpsFlag ? 'https' : 'http';
+  final httpFlag = _boolParam(params['http']);
+  if (httpFlag != null) return httpFlag ? 'http' : 'https';
+  return page.scheme == 'https' ? 'https' : 'http';
+}
+
+int? _parsePort(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return null;
+  final n = int.tryParse(raw.trim());
+  return n != null && n >= 1 && n <= 65535 ? n : null;
+}
+
+/// Parses Clash/Mihomo/Yacd/MetaCubeXD/Zashboard controller parameters from a
+/// dashboard URL (query string or hash query), such as:
+/// `?host=10.0.0.253`, `?hostname=10.0.0.253&port=9090&secret=xxx&http=true`,
+/// or `#/setup?host=10.0.0.253&port=9090&secret=xxx`.
+ControllerFromUrl? controllerFromUri(Uri page) {
+  final params = _mergedUrlParams(page);
+  final rawUrl = (params['url'] ?? params['api'] ?? params['controller'])
+      ?.trim();
+  final rawHost = (params['host'] ?? params['hostname'])?.trim();
+  final rawPort = params['port']?.trim();
+  final hasSecret = params.containsKey('secret') || params.containsKey('token');
+  final secret = hasSecret ? (params['secret'] ?? params['token'] ?? '') : null;
+  final label = (params['label'] ?? params['name'])?.trim();
+
+  final hasUrl = rawUrl != null && rawUrl.isNotEmpty;
+  final hasHost = rawHost != null && rawHost.isNotEmpty;
+  final hasPort = rawPort != null && rawPort.isNotEmpty;
+  if (!hasUrl && !hasHost && !hasPort && !hasSecret) return null;
+
+  final sameOrigin = page.path == '/ui' || page.path.startsWith('/ui/');
+  final scheme = _resolveUrlScheme(params, page);
+  final explicitPort = _parsePort(rawPort);
+  if (hasPort && explicitPort == null) return null;
+
+  Uri? candidate;
+  if (hasUrl) {
+    final withScheme =
+        rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
+        ? rawUrl
+        : '$scheme://$rawUrl';
+    candidate = Uri.tryParse(withScheme);
+    if (candidate != null && explicitPort != null) {
+      candidate = candidate.replace(port: explicitPort);
+    }
+  } else if (hasHost) {
+    if (rawHost.startsWith('http://') || rawHost.startsWith('https://')) {
+      candidate = Uri.tryParse(rawHost);
+      if (candidate != null && explicitPort != null) {
+        candidate = candidate.replace(port: explicitPort);
+      }
+    } else {
+      final isBareIpv6 =
+          rawHost.contains(':') &&
+          !rawHost.startsWith('[') &&
+          rawHost.indexOf(':') != rawHost.lastIndexOf(':');
+      final hostPart = isBareIpv6 ? '[$rawHost]' : rawHost;
+      candidate = Uri.tryParse('$scheme://$hostPart');
+      if (candidate != null) {
+        if (explicitPort != null) {
+          candidate = candidate.replace(port: explicitPort);
+        } else if (!candidate.hasPort &&
+            page.hasPort &&
+            (sameOrigin || candidate.host == page.host)) {
+          candidate = candidate.replace(port: page.port);
+        }
+      }
+    }
+  } else if (hasPort) {
+    if (page.host.isEmpty) return null;
+    candidate = Uri(scheme: scheme, host: page.host, port: explicitPort);
+  } else if (sameOrigin && page.host.isNotEmpty) {
+    candidate = Uri.tryParse(page.origin);
+  }
+
+  if (candidate == null) return null;
+  final cleaned = Uri(
+    scheme: candidate.scheme,
+    host: candidate.host,
+    port: candidate.hasPort ? candidate.port : null,
+    path: candidate.path,
+  );
+  try {
+    final validated = controllerUri(cleaned.toString(), page);
+    return (
+      name: label != null && label.isNotEmpty ? label : null,
+      address: validated.toString(),
+      secret: secret,
+    );
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Removes consumed controller connection parameters from [page] while
+/// preserving unrelated query parameters and hash routes.
+Uri stripControllerParams(Uri page) {
+  final remainingQuery = <String, String>{
+    for (final e in page.queryParameters.entries)
+      if (!_controllerQueryKeys.contains(e.key)) e.key: e.value,
+  };
+  var fragment = page.fragment;
+  final q = fragment.indexOf('?');
+  if (q >= 0) {
+    final routePart = fragment.substring(0, q);
+    final queryPart = fragment.substring(q + 1);
+    try {
+      final fragParams = <String, String>{
+        for (final e in Uri.splitQueryString(queryPart).entries)
+          if (!_controllerQueryKeys.contains(e.key)) e.key: e.value,
+      };
+      fragment = fragParams.isEmpty
+          ? routePart
+          : '$routePart?${Uri(queryParameters: fragParams).query}';
+    } on FormatException {
+      fragment = routePart;
+    }
+  }
+  return Uri(
+    scheme: page.scheme,
+    userInfo: page.userInfo,
+    host: page.host,
+    port: page.hasPort ? page.port : null,
+    path: page.path,
+    queryParameters: remainingQuery.isEmpty ? null : remainingQuery,
+    fragment: fragment.isEmpty ? null : fragment,
+  );
+}
 
 Uri controllerUri(String input, Uri page) {
   final uri = Uri.tryParse(input.trim());

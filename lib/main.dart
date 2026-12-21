@@ -129,7 +129,7 @@ const _nav = [
 
 int _routeIndexFromHash() {
   final raw = web.window.location.hash.replaceFirst(RegExp(r'^#/?'), '');
-  final slug = raw.split('/').first.toLowerCase();
+  final slug = raw.split('?').first.split('/').first.toLowerCase();
   final index = _nav.indexWhere((item) => item.$3 == slug);
   return index >= 0 ? index : 0;
 }

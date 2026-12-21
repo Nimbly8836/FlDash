@@ -49,8 +49,17 @@ final controllersProvider = NotifierProvider<ControllerSettings, Controllers>(
 );
 
 class ControllerSettings extends Notifier<Controllers> {
+  static String _normalizeAddress(String address) {
+    final uri = Uri.tryParse(address.trim());
+    if (uri == null) return address.trim();
+    final path = uri.path == '/' ? '' : uri.path;
+    return uri.replace(path: path).toString();
+  }
+
   @override
   Controllers build() {
+    List<Controller>? storedEntries;
+    int? storedSelected;
     try {
       final data = jsonDecode(readSetting('controllers') ?? 'null') as Json?;
       if (data != null) {
@@ -60,7 +69,8 @@ class ControllerSettings extends Notifier<Controllers> {
             .toList();
         final selected = data['selected'] as int;
         if (entries.isNotEmpty && selected >= 0 && selected < entries.length) {
-          return (entries: entries, selected: selected);
+          storedEntries = entries;
+          storedSelected = selected;
         }
       }
     } on FormatException {
@@ -68,7 +78,62 @@ class ControllerSettings extends Notifier<Controllers> {
     } on TypeError {
       // Stored data may be from an older dashboard version.
     }
+
     final page = Uri.base;
+    final fromUrl = controllerFromUri(page);
+    if (fromUrl != null) {
+      final targetNorm = _normalizeAddress(fromUrl.address);
+      final hostLabel =
+          fromUrl.name ?? Uri.tryParse(fromUrl.address)?.host ?? 'Mihomo';
+      final entries = storedEntries != null
+          ? [...storedEntries]
+          : <Controller>[];
+      final existingIndex = entries.indexWhere(
+        (e) => _normalizeAddress(e.address) == targetNorm,
+      );
+      final int selected;
+      if (existingIndex >= 0) {
+        final existing = entries[existingIndex];
+        entries[existingIndex] = Controller(
+          name: fromUrl.name ?? existing.name,
+          address: fromUrl.address,
+          secret: fromUrl.secret ?? existing.secret,
+        );
+        selected = existingIndex;
+      } else {
+        entries.add(
+          Controller(
+            name: hostLabel,
+            address: fromUrl.address,
+            secret: fromUrl.secret ?? '',
+          ),
+        );
+        selected = entries.length - 1;
+      }
+      writeSetting(
+        'controllers',
+        jsonEncode({
+          'entries': entries.map((e) => e.toJson()).toList(),
+          'selected': selected,
+        }),
+      );
+      final cleaned = stripControllerParams(page);
+      if (cleaned.toString() != page.toString()) {
+        try {
+          final relative =
+              '${cleaned.path}${cleaned.hasQuery ? '?${cleaned.query}' : ''}${cleaned.hasFragment ? '#${cleaned.fragment}' : ''}';
+          web.window.history.replaceState(null, '', relative);
+        } catch (_) {
+          // Ignore history restrictions in sandboxed frames.
+        }
+      }
+      return (entries: entries, selected: selected);
+    }
+
+    if (storedEntries != null && storedSelected != null) {
+      return (entries: storedEntries, selected: storedSelected);
+    }
+
     final sameOrigin = page.path == '/ui' || page.path.startsWith('/ui/');
     return (
       entries: [

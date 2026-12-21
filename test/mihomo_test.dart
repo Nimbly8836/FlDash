@@ -187,4 +187,62 @@ void main() {
       ));
     },
   );
+
+  test('parses and strips controller URL parameters from query and hash', () {
+    final hostOnly = Uri.parse('http://10.0.0.253:9090/ui/?host=10.0.0.253');
+    expect(controllerFromUri(hostOnly), (
+      name: null,
+      address: 'http://10.0.0.253:9090',
+      secret: null,
+    ));
+    expect(
+      stripControllerParams(hostOnly).toString(),
+      'http://10.0.0.253:9090/ui/',
+    );
+
+    final fullYacd = Uri.parse(
+      'http://10.0.0.253:9090/ui/?hostname=10.0.0.254&port=9091&secret=my%2Bsec&http=true&label=Router',
+    );
+    expect(controllerFromUri(fullYacd), (
+      name: 'Router',
+      address: 'http://10.0.0.254:9091',
+      secret: 'my+sec',
+    ));
+    expect(
+      stripControllerParams(fullYacd).toString(),
+      'http://10.0.0.253:9090/ui/',
+    );
+
+    final hashSetup = Uri.parse(
+      'https://dash.example.com/ui/#/proxies?hostname=core.example.com&port=9443&secret=abc&https=true',
+    );
+    expect(controllerFromUri(hashSetup), (
+      name: null,
+      address: 'https://core.example.com:9443',
+      secret: 'abc',
+    ));
+    expect(
+      stripControllerParams(hashSetup).toString(),
+      'https://dash.example.com/ui/#/proxies',
+    );
+
+    final secretOnly = Uri.parse('http://10.0.0.253:9090/ui/?secret=onlysec');
+    expect(controllerFromUri(secretOnly), (
+      name: null,
+      address: 'http://10.0.0.253:9090',
+      secret: 'onlysec',
+    ));
+
+    final ipv6 = Uri.parse('http://127.0.0.1:9090/ui/?host=::1&port=9090');
+    expect(controllerFromUri(ipv6)?.address, 'http://[::1]:9090');
+
+    // HTTPS page rejects insecure HTTP controller params.
+    final mixed = Uri.parse(
+      'https://dash.example.com/?host=10.0.0.253&port=9090&http=true',
+    );
+    expect(controllerFromUri(mixed), isNull);
+
+    // Plain /ui/ with no controller params returns null.
+    expect(controllerFromUri(Uri.parse('http://10.0.0.253:9090/ui/')), isNull);
+  });
 }
