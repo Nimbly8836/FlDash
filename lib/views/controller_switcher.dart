@@ -5,6 +5,7 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../state.dart';
 import '../ui/icons/app_glyphs.dart';
+import '../ui/theme_tokens.dart';
 
 /// One saved profile list for the desktop sidebar and the compact mobile header.
 class ControllerSwitcher extends ConsumerWidget {
@@ -12,9 +13,11 @@ class ControllerSwitcher extends ConsumerWidget {
     super.key,
     required this.manage,
     this.compact = false,
+    this.logoAsset,
   });
   final VoidCallback manage;
   final bool compact;
+  final ThemeAsset? logoAsset;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -22,14 +25,23 @@ class ControllerSwitcher extends ConsumerWidget {
     final entry = profiles.entries[profiles.selected];
     final scheme = prism.Theme.of(context).colorScheme;
     final active = ref.watch(onlineClientProvider) != null;
+    final logoUrl =
+        logoAsset?.resolve(scheme.brightness) ??
+        Uri.base.resolve('favicon.png').toString();
     final mark = Stack(
       clipBehavior: Clip.none,
       children: [
         Image.network(
-          Uri.base.resolve('favicon.png').toString(),
+          logoUrl,
           width: 28,
           height: 28,
           excludeFromSemantics: true,
+          errorBuilder: (_, _, _) => Image.network(
+            Uri.base.resolve('favicon.png').toString(),
+            width: 28,
+            height: 28,
+            excludeFromSemantics: true,
+          ),
         ),
         Positioned(
           bottom: -1,

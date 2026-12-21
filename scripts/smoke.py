@@ -296,13 +296,11 @@ rules:
             view('节点', '策略组')
             group_header = button('测试策略组，DIRECT，Selector')
             header_before = group_header.bounding_box()
-            expect(button('整组测速', exact=True)).to_have_count(0)
-            group_header.click()
-            group_test = button('整组测速', exact=True)
+            group_test = button('整组测速', exact=True).first
             expect(group_test).to_be_visible()
+            group_header.click()
             header_after = group_header.bounding_box()
             assert header_before['x'] == header_after['x'] and header_before['width'] == header_after['width']
-            assert group_test.bounding_box()['y'] >= header_after['y'] + header_after['height']
             page.mouse.move(0, 0)
             page.wait_for_timeout(800)  # let the pointer tooltip fade before capturing the layout
             expect(page.get_by_role('textbox', name='搜索组内成员')).to_have_count(0)

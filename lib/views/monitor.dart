@@ -11,6 +11,7 @@ import '../api/mihomo.dart';
 import '../state.dart';
 import '../ui/format.dart';
 import '../ui/icons/app_glyphs.dart';
+import '../ui/theme_widgets.dart';
 import 'common.dart';
 import 'connection_filters.dart';
 import 'dashboard/style.dart';
@@ -1333,6 +1334,7 @@ class _LogsPageState extends ConsumerState<LogsPage> {
               Expanded(
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
+                  physics: const ClampingScrollPhysics(),
                   child: Row(
                     spacing: 6,
                     children: [
@@ -1402,12 +1404,7 @@ class _LogsPageState extends ConsumerState<LogsPage> {
                               ),
                             ],
                           ),
-                          Expanded(
-                            child: SelectableText(
-                              log.payload,
-                              style: prism.AppTextStyle.footnote.of(context),
-                            ),
-                          ),
+                          Expanded(child: ThemeCodeBlock(text: log.payload)),
                           prism.IconButton(
                             tooltip: '复制日志',
                             icon: const prism.GlyphIcon(

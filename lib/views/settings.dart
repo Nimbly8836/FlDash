@@ -7,11 +7,14 @@ import 'package:web/web.dart' as web;
 import '../api/mihomo.dart';
 import '../state.dart';
 import '../ui/icons/app_glyphs.dart';
+import '../ui/theme_tokens.dart';
+import '../ui/theme_widgets.dart';
 import 'common.dart';
 import 'dns_query.dart';
 
 const _seedPalette = [
-  ('蓝', Color(0xff007aff)),
+  ('天蓝', Color(0xff0288d1)),
+  ('海蓝', Color(0xff007aff)),
   ('紫', Color(0xff6750a4)),
   ('绿', Color(0xff36785c)),
   ('青', Color(0xff0d7d8a)),
@@ -24,14 +27,20 @@ class SettingsPage extends ConsumerWidget {
   const SettingsPage({
     super.key,
     required this.theme,
+    required this.effectiveDark,
     required this.seed,
+    required this.background,
     required this.onTheme,
     required this.onSeed,
+    required this.onBackground,
   });
   final ThemeMode theme;
+  final bool effectiveDark;
   final Color seed;
-  final ValueChanged<ThemeMode> onTheme;
+  final ThemeAsset? background;
+  final void Function(ThemeMode mode, BuildContext? originContext) onTheme;
   final ValueChanged<Color> onSeed;
+  final ValueChanged<ThemeAsset?> onBackground;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -157,19 +166,66 @@ class SettingsPage extends ConsumerWidget {
                 prism.ListRow(
                   leading: const prism.GlyphIcon(AppGlyphs.settings, size: 18),
                   title: const Text('主题模式'),
-                  trailing: SizedBox(
-                    width: 210,
-                    child: prism.SegmentedControl<ThemeMode>(
-                      size: prism.TonalButtonSize.compact,
-                      stretches: true,
-                      value: theme,
-                      onChanged: onTheme,
-                      segments: const [
-                        (ThemeMode.system, '系统'),
-                        (ThemeMode.light, '浅色'),
-                        (ThemeMode.dark, '深色'),
-                      ],
+                  subtitle: Text(
+                    theme == ThemeMode.system
+                        ? '跟随系统（当前：${effectiveDark ? '深色' : '浅色'}）'
+                        : theme == ThemeMode.dark
+                        ? '已手动固定为深色模式'
+                        : '已手动固定为浅色模式',
+                  ),
+                  trailing: Builder(
+                    builder: (controlContext) => SizedBox(
+                      width: 210,
+                      child: prism.SegmentedControl<ThemeMode>(
+                        size: prism.TonalButtonSize.compact,
+                        stretches: true,
+                        value: theme,
+                        onChanged: (v) => onTheme(v, controlContext),
+                        segments: const [
+                          (ThemeMode.system, '系统'),
+                          (ThemeMode.light, '浅色'),
+                          (ThemeMode.dark, '深色'),
+                        ],
+                      ),
                     ),
+                  ),
+                ),
+                prism.Card(
+                  fill: Colors.transparent,
+                  radius: 0,
+                  onPressed: () async {
+                    final result = await _showBackgroundDialog(
+                      context,
+                      background,
+                    );
+                    if (result != null && context.mounted) {
+                      onBackground(result.asset);
+                    }
+                  },
+                  child: prism.ListRow(
+                    leading: const prism.GlyphIcon(
+                      AppGlyphs.dashboard,
+                      size: 18,
+                    ),
+                    title: const Text('页面背景图'),
+                    subtitle: Text(
+                      background == null || background!.isEmpty
+                          ? '未设置（支持单图或浅色/深色双图 URL）'
+                          : background!.light == background!.dark
+                          ? '${background!.light}'
+                          : '浅色 / 深色双主题背景',
+                    ),
+                    trailing: const prism.GlyphIcon(AppGlyphs.edit, size: 16),
+                  ),
+                ),
+                prism.ListRow(
+                  leading: const prism.GlyphIcon(AppGlyphs.search, size: 18),
+                  title: const Text('快捷搜索'),
+                  subtitle: const Text('在代理、连接、规则或日志页快速打开搜索'),
+                  trailing: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 4,
+                    children: [ThemeKbd('Ctrl'), ThemeKbd('K')],
                   ),
                 ),
                 Padding(
@@ -671,6 +727,109 @@ class _ControllerDialogState extends State<_ControllerDialog> {
               onPressed: () => setState(() => _showSecret = !_showSecret),
               icon: Icon(_showSecret ? Icons.visibility_off : Icons.visibility),
             ),
+          ),
+        ),
+        if (_error != null)
+          Text(
+            _error!,
+            style: TextStyle(color: prism.Theme.of(context).colorScheme.error),
+          ),
+      ],
+    ),
+  );
+}
+
+Future<({ThemeAsset? asset})?> _showBackgroundDialog(
+  BuildContext context,
+  ThemeAsset? initial,
+) => prism.showFloatingDialog<({ThemeAsset? asset})>(
+  context: context,
+  child: _BackgroundDialog(initial),
+);
+
+class _BackgroundDialog extends StatefulWidget {
+  const _BackgroundDialog(this.initial);
+  final ThemeAsset? initial;
+  @override
+  State<_BackgroundDialog> createState() => _BackgroundDialogState();
+}
+
+class _BackgroundDialogState extends State<_BackgroundDialog> {
+  late final _light = TextEditingController(text: widget.initial?.light ?? '');
+  late final _dark = TextEditingController(
+    text: widget.initial?.dark == widget.initial?.light
+        ? ''
+        : (widget.initial?.dark ?? ''),
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _light.dispose();
+    _dark.dispose();
+    super.dispose();
+  }
+
+  bool _validUrl(String v) {
+    if (v.isEmpty) return true;
+    final uri = Uri.tryParse(v);
+    return uri != null &&
+        const ['http', 'https', 'data'].contains(uri.scheme) &&
+        (uri.scheme == 'data' || uri.host.isNotEmpty);
+  }
+
+  void _save() {
+    final l = _light.text.trim();
+    final d = _dark.text.trim();
+    if (!_validUrl(l) || !_validUrl(d)) {
+      setState(() => _error = '请输入有效的 HTTP(S) 图片 URL，或留空关闭背景图');
+      return;
+    }
+    if (l.isEmpty && d.isEmpty) {
+      Navigator.pop(context, (asset: null));
+      return;
+    }
+    final asset = d.isEmpty
+        ? ThemeAsset.single(l)
+        : ThemeAsset(light: l.isEmpty ? null : l, dark: d);
+    Navigator.pop(context, (asset: asset));
+  }
+
+  @override
+  Widget build(BuildContext context) => prism.AlertDialog(
+    title: '页面背景图',
+    hasFields: true,
+    actions: [
+      if (widget.initial != null && !widget.initial!.isEmpty)
+        prism.TextButton(
+          onPressed: () => Navigator.pop(context, (asset: null)),
+          child: const Text('清除'),
+        ),
+      prism.TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      prism.TextButton(onPressed: _save, child: const Text('保存')),
+    ],
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 12,
+      children: [
+        TextField(
+          controller: _light,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(
+            labelText: '通用 / 浅色背景 URL',
+            hintText: '仅填此项时浅色与深色共用',
+          ),
+        ),
+        TextField(
+          controller: _dark,
+          keyboardType: TextInputType.url,
+          onSubmitted: (_) => _save(),
+          decoration: const InputDecoration(
+            labelText: '深色背景 URL（可选）',
+            hintText: '留空则复用浅色背景',
           ),
         ),
         if (_error != null)

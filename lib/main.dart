@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,10 @@ import 'package:web/web.dart' as web;
 import 'state.dart';
 import 'ui/icons/app_glyphs.dart';
 import 'ui/prism_localizations.dart';
+import 'ui/theme_blinds_transition.dart';
+import 'ui/theme_tokens.dart';
+import 'ui/theme_web.dart';
+import 'ui/theme_widgets.dart';
 import 'views/common.dart';
 import 'views/controller_switcher.dart';
 import 'views/dashboard/dashboard.dart';
@@ -22,6 +27,16 @@ void main() => runApp(const ProviderScope(retry: _noRetry, child: FlDash()));
 // REST errors should be visible immediately. Live WebSockets retry separately.
 Duration? _noRetry(int count, Object error) => null;
 
+ThemeAsset? _readStoredBackground() {
+  final raw = readSetting('background');
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    return ThemeAsset.fromJson(jsonDecode(raw));
+  } on FormatException {
+    return ThemeAsset.fromJson(raw);
+  }
+}
+
 class FlDash extends StatefulWidget {
   const FlDash({super.key});
   @override
@@ -29,93 +44,147 @@ class FlDash extends StatefulWidget {
 }
 
 class _FlDashState extends State<FlDash> {
+  final _blindsKey = GlobalKey<ThemeBlindsTransitionState>();
+  final ExternalThemeConfig _external = readExternalThemeConfig();
   late ThemeMode _mode =
       ThemeMode.values
           .where((e) => e.name == readSetting('theme'))
           .firstOrNull ??
       ThemeMode.system;
   late Color _seed = Color(
-    int.tryParse(readSetting('seed') ?? '') ?? 0xff007aff,
+    int.tryParse(readSetting('seed') ?? '') ?? defaultLightPrimary.toARGB32(),
+  );
+  late ThemeAsset? _background = _readStoredBackground();
+  late bool _systemDark = readSystemDarkMode();
+  StreamSubscription<bool>? _mediaSub;
+
+  Brightness get _effectiveBrightness => switch (_mode) {
+    ThemeMode.dark => Brightness.dark,
+    ThemeMode.light => Brightness.light,
+    ThemeMode.system => _systemDark ? Brightness.dark : Brightness.light,
+  };
+
+  ThemeAsset? get _activeBackground => _background ?? _external.background;
+
+  AppThemeTokens _tokens(Brightness brightness) => AppThemeTokens.resolve(
+    brightness: brightness,
+    seedColor: _seed,
+    external: _external,
   );
 
-  ThemeData _theme(Brightness brightness) {
-    final scheme = prism.seededColorScheme(
-      seedColor: _seed,
-      brightness: brightness,
+  void _syncDom() {
+    final brightness = _effectiveBrightness;
+    syncDocumentTheme(
+      _tokens(brightness),
+      backgroundUrl: _activeBackground?.resolve(brightness),
     );
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme:
-          ColorScheme.fromSeed(
-            seedColor: _seed,
-            brightness: brightness,
-          ).copyWith(
-            primary: scheme.primary,
-            onPrimary: scheme.onPrimary,
-            primaryContainer: scheme.primaryContainer,
-            onPrimaryContainer: scheme.onPrimaryContainer,
-            surface: scheme.surface,
-            surfaceContainerLow: scheme.surfaceContainerLow,
-            onSurface: scheme.onSurface,
-            onSurfaceVariant: scheme.onSurfaceVariant,
-          ),
-      fontFamily: 'Roboto',
-      scaffoldBackgroundColor: prism.SurfaceLevel.page.colorOf(scheme),
-      inputDecorationTheme: InputDecorationThemeData(
-        filled: true,
-        fillColor: scheme.surfaceContainerLow,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide.none,
-        ),
-      ),
+  }
+
+  void _applyThemeMode(ThemeMode next, {BuildContext? originContext}) {
+    final nextDark = switch (next) {
+      ThemeMode.dark => true,
+      ThemeMode.light => false,
+      ThemeMode.system => _systemDark,
+    };
+    final brightnessChanged =
+        nextDark != (_effectiveBrightness == Brightness.dark);
+    void commit() {
+      if (!mounted) return;
+      setState(() => _mode = next);
+      writeSetting('theme', next.name);
+      _syncDom();
+    }
+
+    final blinds = _blindsKey.currentState;
+    if (blinds == null || !brightnessChanged) {
+      commit();
+      return;
+    }
+    unawaited(
+      blinds.toggleTheme(originContext: originContext, onApply: commit),
     );
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'FlDash',
-    localizationsDelegates: const [DashboardLocalizations.delegate],
-    debugShowCheckedModeBanner: false,
-    themeMode: _mode,
-    theme: _theme(Brightness.light),
-    darkTheme: _theme(Brightness.dark),
-    builder: (context, child) {
-      final prismTheme = prism.ThemeData(
-        colorScheme: prism.seededColorScheme(
-          seedColor: _seed,
-          brightness: Theme.of(context).brightness,
-        ),
-        fontFamily: 'Roboto',
-      );
-      final scale = MediaQuery.textScalerOf(context).scale(1);
-      return prism.Theme(
-        data: prismTheme,
-        child: prism.ThemeCrossFade(
-          child: prism.MeasureScope(
-            measure: prism.Measure.of(context, scale),
-            child: prism.BannerHost(
-              stacked: false,
-              topInset: 54,
-              child: child!,
+  void initState() {
+    super.initState();
+    _syncDom();
+    _mediaSub = watchSystemDarkMode().listen((dark) {
+      if (!mounted || dark == _systemDark) return;
+      setState(() => _systemDark = dark);
+      _syncDom();
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_mediaSub?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lightTokens = _tokens(Brightness.light);
+    final darkTokens = _tokens(Brightness.dark);
+    final effectiveBrightness = _effectiveBrightness;
+    final activeTokens = effectiveBrightness == Brightness.dark
+        ? darkTokens
+        : lightTokens;
+    return MaterialApp(
+      title: 'FlDash',
+      localizationsDelegates: const [DashboardLocalizations.delegate],
+      debugShowCheckedModeBanner: false,
+      themeMode: _mode,
+      themeAnimationDuration: Duration.zero,
+      theme: lightTokens.toMaterialTheme(),
+      darkTheme: darkTokens.toMaterialTheme(),
+      builder: (context, child) {
+        final brightness = _mode == ThemeMode.system
+            ? Theme.of(context).brightness
+            : effectiveBrightness;
+        final tokens = brightness == Brightness.dark ? darkTokens : lightTokens;
+        final prismTheme = prism.ThemeData(
+          colorScheme: tokens.toPrismColorScheme(),
+          fontFamily: 'Roboto',
+        );
+        final scale = MediaQuery.textScalerOf(context).scale(1);
+        return prism.Theme(
+          data: prismTheme,
+          child: ThemeBlindsTransition(
+            key: _blindsKey,
+            prefersReducedMotion: readPrefersReducedMotion,
+            child: prism.MeasureScope(
+              measure: prism.Measure.of(context, scale),
+              child: prism.BannerHost(
+                stacked: false,
+                topInset: 54,
+                child: child!,
+              ),
             ),
           ),
-        ),
-      );
-    },
-    home: _Shell(
-      theme: _mode,
-      seed: _seed,
-      onTheme: (v) {
-        setState(() => _mode = v);
-        writeSetting('theme', v.name);
+        );
       },
-      onSeed: (v) {
-        setState(() => _seed = v);
-        writeSetting('seed', '${v.toARGB32()}');
-      },
-    ),
-  );
+      home: _Shell(
+        theme: _mode,
+        effectiveDark: activeTokens.isDark,
+        seed: _seed,
+        logoAsset: _external.logo,
+        backgroundAsset: _activeBackground,
+        userBackground: _background,
+        onTheme: (v, origin) => _applyThemeMode(v, originContext: origin),
+        onSeed: (v) {
+          setState(() => _seed = v);
+          writeSetting('seed', '${v.toARGB32()}');
+          _syncDom();
+        },
+        onBackground: (v) {
+          setState(() => _background = v);
+          writeSetting('background', v == null ? '' : jsonEncode(v.toJson()));
+          _syncDom();
+        },
+      ),
+    );
+  }
 }
 
 const _nav = [
@@ -137,14 +206,24 @@ int _routeIndexFromHash() {
 class _Shell extends ConsumerStatefulWidget {
   const _Shell({
     required this.theme,
+    required this.effectiveDark,
     required this.seed,
+    required this.logoAsset,
+    required this.backgroundAsset,
+    required this.userBackground,
     required this.onTheme,
     required this.onSeed,
+    required this.onBackground,
   });
   final ThemeMode theme;
+  final bool effectiveDark;
   final Color seed;
-  final ValueChanged<ThemeMode> onTheme;
+  final ThemeAsset? logoAsset;
+  final ThemeAsset? backgroundAsset;
+  final ThemeAsset? userBackground;
+  final void Function(ThemeMode mode, BuildContext? originContext) onTheme;
   final ValueChanged<Color> onSeed;
+  final ValueChanged<ThemeAsset?> onBackground;
   @override
   ConsumerState<_Shell> createState() => _ShellState();
 }
@@ -223,6 +302,12 @@ class _ShellState extends ConsumerState<_Shell> {
         ? '已连接'
         : '等待实时数据';
     final colors = prism.Theme.of(context).colorScheme;
+    final hasBg =
+        widget.backgroundAsset?.resolve(
+          widget.effectiveDark ? Brightness.dark : Brightness.light,
+        ) !=
+        null;
+    final themeTooltip = widget.effectiveDark ? '切换浅色模式' : '切换深色模式';
     Widget header(Widget title, List<Widget> actions) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 12, 4),
       child: Row(
@@ -230,8 +315,27 @@ class _ShellState extends ConsumerState<_Shell> {
         children: [
           Expanded(child: title),
           ...actions,
+          Builder(
+            builder: (buttonContext) => prism.IconButton(
+              tooltip: themeTooltip,
+              onPressed: () => widget.onTheme(
+                widget.effectiveDark ? ThemeMode.light : ThemeMode.dark,
+                buttonContext,
+              ),
+              icon: Icon(
+                widget.effectiveDark
+                    ? Icons.light_mode_rounded
+                    : Icons.dark_mode_rounded,
+                size: 19,
+              ),
+            ),
+          ),
           if (!desktop)
-            ControllerSwitcher(compact: true, manage: () => _selectPage(5)),
+            ControllerSwitcher(
+              compact: true,
+              logoAsset: widget.logoAsset,
+              manage: () => _selectPage(5),
+            ),
           prism.TextButton.icon(
             onPressed: _edit,
             label: Text(status),
@@ -265,9 +369,12 @@ class _ShellState extends ConsumerState<_Shell> {
       ),
       5 => SettingsPage(
         theme: widget.theme,
+        effectiveDark: widget.effectiveDark,
         seed: widget.seed,
+        background: widget.userBackground,
         onTheme: widget.onTheme,
         onSeed: widget.onSeed,
+        onBackground: widget.onBackground,
       ),
       _ when online == null => PageMessage(
         version.isLoading
@@ -293,118 +400,125 @@ class _ShellState extends ConsumerState<_Shell> {
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
             _triggerSearch,
       },
-      child: Scaffold(
-        body: SafeArea(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (desktop)
-                Stack(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 64),
-                      child: prism.NavigationSidebar(
-                        destinations: [
-                          for (final (label, glyph, _) in _nav)
-                            prism.SidebarDestination(
-                              glyph: glyph,
-                              label: label,
-                            ),
-                        ],
-                        selectedIndex: _index,
-                        expanded: _sidebar,
-                        onSelected: _selectPage,
-                        onToggle: () => setState(() => _sidebar = !_sidebar),
-                      ),
-                    ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      height: 64,
-                      child: ControllerSwitcher(manage: () => _selectPage(5)),
-                    ),
-                  ],
-                ),
-              Expanded(
-                child: Column(
-                  children: [
-                    if (!customHeader)
-                      header(
-                        Text(
-                          _nav[_index].$1,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: prism.AppTextStyle.title2.of(
-                            context,
-                            emphasized: true,
-                          ),
-                        ),
-                        const [],
-                      ),
-                    Expanded(
-                      child: KeyedSubtree(
-                        key: ObjectKey(controller),
-                        child: AnimatedSwitcher(
-                          duration: MediaQuery.disableAnimationsOf(context)
-                              ? Duration.zero
-                              : const Duration(milliseconds: 220),
-                          transitionBuilder: (child, animation) =>
-                              FadeTransition(
-                                opacity: animation,
-                                child: ScaleTransition(
-                                  scale: Tween(
-                                    begin: .985,
-                                    end: 1.0,
-                                  ).animate(animation),
-                                  child: child,
-                                ),
+      child: ThemeBackgroundLayer(
+        asset: widget.backgroundAsset,
+        child: Scaffold(
+          backgroundColor: hasBg ? Colors.transparent : null,
+          body: SafeArea(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (desktop)
+                  Stack(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 64),
+                        child: prism.NavigationSidebar(
+                          destinations: [
+                            for (final (label, glyph, _) in _nav)
+                              prism.SidebarDestination(
+                                glyph: glyph,
+                                label: label,
                               ),
-                          layoutBuilder: (current, previous) => Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              for (final page in previous)
-                                IgnorePointer(
-                                  child: ExcludeSemantics(child: page),
+                          ],
+                          selectedIndex: _index,
+                          expanded: _sidebar,
+                          onSelected: _selectPage,
+                          onToggle: () => setState(() => _sidebar = !_sidebar),
+                        ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: 64,
+                        child: ControllerSwitcher(
+                          logoAsset: widget.logoAsset,
+                          manage: () => _selectPage(5),
+                        ),
+                      ),
+                    ],
+                  ),
+                Expanded(
+                  child: Column(
+                    children: [
+                      if (!customHeader)
+                        header(
+                          Text(
+                            _nav[_index].$1,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: prism.AppTextStyle.title2.of(
+                              context,
+                              emphasized: true,
+                            ),
+                          ),
+                          const [],
+                        ),
+                      Expanded(
+                        child: KeyedSubtree(
+                          key: ObjectKey(controller),
+                          child: AnimatedSwitcher(
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 220),
+                            transitionBuilder: (child, animation) =>
+                                FadeTransition(
+                                  opacity: animation,
+                                  child: ScaleTransition(
+                                    scale: Tween(
+                                      begin: .985,
+                                      end: 1.0,
+                                    ).animate(animation),
+                                    child: child,
+                                  ),
                                 ),
-                              ?current,
-                            ],
-                          ),
-                          child: KeyedSubtree(
-                            key: ValueKey((
-                              _index,
-                              settings || _index == 0 ? null : online,
-                            )),
-                            child: page,
+                            layoutBuilder: (current, previous) => Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                for (final page in previous)
+                                  IgnorePointer(
+                                    child: ExcludeSemantics(child: page),
+                                  ),
+                                ?current,
+                              ],
+                            ),
+                            child: KeyedSubtree(
+                              key: ValueKey((
+                                _index,
+                                settings || _index == 0 ? null : online,
+                              )),
+                              child: page,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        bottomNavigationBar: desktop
-            ? null
-            : SafeArea(
-                top: false,
-                child: prism.NavigationBar(
-                  destinations: [
-                    for (final (index, (label, glyph, _)) in _nav.indexed)
-                      prism.NavigationDestination(
-                        icon: prism.AnimatedGlyph(
-                          glyph: glyph,
-                          filled: _index == index,
+          bottomNavigationBar: desktop
+              ? null
+              : SafeArea(
+                  top: false,
+                  child: prism.NavigationBar(
+                    destinations: [
+                      for (final (index, (label, glyph, _)) in _nav.indexed)
+                        prism.NavigationDestination(
+                          icon: prism.AnimatedGlyph(
+                            glyph: glyph,
+                            filled: _index == index,
+                          ),
+                          label: label,
                         ),
-                        label: label,
-                      ),
-                  ],
-                  selectedIndex: _index,
-                  onDestinationSelected: _selectPage,
+                    ],
+                    selectedIndex: _index,
+                    onDestinationSelected: _selectPage,
+                  ),
                 ),
-              ),
+        ),
       ),
     );
   }

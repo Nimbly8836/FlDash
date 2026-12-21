@@ -4,6 +4,7 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../api/mihomo.dart';
 import '../ui/delay_color.dart';
+import '../ui/icons/app_glyphs.dart';
 import 'common.dart';
 import 'filtering.dart';
 
@@ -17,11 +18,17 @@ class ProxyGroups extends StatefulWidget {
     required this.terms,
     required this.memberSliver,
     this.delayOf,
+    this.onTestGroup,
+    this.isTestingGroup,
+    this.onUnfixGroup,
   });
   final Json entries;
   final List<String> groups, terms;
   final Widget Function(String) memberSliver;
   final int? Function(String group)? delayOf;
+  final void Function(String group)? onTestGroup;
+  final bool Function(String group)? isTestingGroup;
+  final void Function(String group)? onUnfixGroup;
 
   @override
   State<ProxyGroups> createState() => _ProxyGroupsState();
@@ -83,6 +90,19 @@ class _ProxyGroupsState extends State<ProxyGroups> {
                                     delay: widget.delayOf?.call(n),
                                     expanded: open(n),
                                     toggle: () => toggle(n),
+                                    testing:
+                                        widget.isTestingGroup?.call(n) ?? false,
+                                    onTest:
+                                        widget.onTestGroup != null &&
+                                            entries[n]['type'] != 'Relay'
+                                        ? () => widget.onTestGroup!(n)
+                                        : null,
+                                    onUnfix:
+                                        widget.onUnfixGroup != null &&
+                                            '${entries[n]['fixed'] ?? ''}'
+                                                .isNotEmpty
+                                        ? () => widget.onUnfixGroup!(n)
+                                        : null,
                                   ),
                                 ),
                               if (columns == 2 && i + 1 == groups.length)
@@ -110,6 +130,9 @@ class _GroupHeader extends StatelessWidget {
     required this.expanded,
     required this.toggle,
     this.delay,
+    this.testing = false,
+    this.onTest,
+    this.onUnfix,
   });
   final String name;
   final Json entries;
@@ -117,6 +140,9 @@ class _GroupHeader extends StatelessWidget {
   final bool expanded;
   final VoidCallback toggle;
   final int? delay;
+  final bool testing;
+  final VoidCallback? onTest;
+  final VoidCallback? onUnfix;
 
   @override
   Widget build(BuildContext context) {
@@ -142,105 +168,134 @@ class _GroupHeader extends StatelessWidget {
     );
     final hasNetworkIcon =
         iconUrl.startsWith('http://') || iconUrl.startsWith('https://');
-    return Semantics(
-      button: true,
-      expanded: expanded,
-      label: '$name，$semanticSubtitle，$type',
-      onTap: toggle,
-      child: ExcludeSemantics(
-        child: prism.Card(
-          radius: prism.AppCorner.xl,
-          fill: prism.SurfaceLevel.card.colorOf(scheme),
-          isSelected: expanded,
-          onPressed: toggle,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                clipBehavior: Clip.antiAlias,
-                decoration: ShapeDecoration(
-                  color: inset,
-                  shape: prism.AppShape.all(14),
-                ),
-                child: hasNetworkIcon
-                    ? Image.network(
-                        iconUrl,
-                        width: 26,
-                        height: 26,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) => initial,
-                      )
-                    : initial,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Tooltip(
-                  message: '$name\n$subtitle',
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: prism.AppTextStyle.callout
-                            .of(context, emphasized: true)
-                            .copyWith(color: scheme.onSurface),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: prism.AppTextStyle.caption1
-                            .of(context, emphasized: true)
-                            .copyWith(color: scheme.onSurfaceVariant),
-                      ),
-                    ],
+    return prism.Card(
+      radius: prism.AppCorner.xl,
+      fill: prism.SurfaceLevel.card.colorOf(scheme),
+      isSelected: expanded,
+      onPressed: toggle,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              expanded: expanded,
+              label: '$name，$semanticSubtitle，$type',
+              onTap: toggle,
+              excludeSemantics: true,
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    clipBehavior: Clip.antiAlias,
+                    decoration: ShapeDecoration(
+                      color: inset,
+                      shape: prism.AppShape.all(14),
+                    ),
+                    child: hasNetworkIcon
+                        ? Image.network(
+                            iconUrl,
+                            width: 26,
+                            height: 26,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, _, _) => initial,
+                          )
+                        : initial,
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (delay != null) ...[
-                Text(
-                  delay! < 0 ? '超时' : '$delay ms',
-                  style: prism.AppTextStyle.caption1
-                      .of(context, emphasized: true)
-                      .toTabular
-                      .copyWith(color: scheme.delayColor(delay)),
-                ),
-                const SizedBox(width: 6),
-              ],
-              Text(
-                type,
-                style: prism.AppTextStyle.caption1
-                    .of(context, emphasized: true)
-                    .copyWith(color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                width: 30,
-                height: 30,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: inset, shape: BoxShape.circle),
-                child: AnimatedRotation(
-                  turns: expanded ? 0.5 : 0,
-                  duration: const Duration(milliseconds: 160),
-                  child: prism.GlyphIcon(
-                    prism.Glyphs.caretDown,
-                    size: 15,
-                    fill: 1,
-                    color: scheme.onSurface,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Tooltip(
+                      message: '$name\n$subtitle',
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: prism.AppTextStyle.callout
+                                .of(context, emphasized: true)
+                                .copyWith(color: scheme.onSurface),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: prism.AppTextStyle.caption1
+                                .of(context, emphasized: true)
+                                .copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  if (delay != null) ...[
+                    Text(
+                      delay! < 0 ? '超时' : '$delay ms',
+                      style: prism.AppTextStyle.caption1
+                          .of(context, emphasized: true)
+                          .toTabular
+                          .copyWith(color: scheme.delayColor(delay)),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    type,
+                    style: prism.AppTextStyle.caption1
+                        .of(context, emphasized: true)
+                        .copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
+          if (onUnfix != null)
+            prism.IconButton(
+              tooltip: '恢复自动选择',
+              onPressed: onUnfix,
+              icon: prism.GlyphIcon(
+                prism.Glyphs.pin,
+                size: 16,
+                color: scheme.primary,
+              ),
+            ),
+          if (onTest != null)
+            prism.IconButton(
+              tooltip: testing ? '测速中…' : '整组测速',
+              onPressed: testing ? null : onTest,
+              icon: testing
+                  ? const prism.ActivityIndicator(size: 16)
+                  : prism.GlyphIcon(
+                      AppGlyphs.speed,
+                      size: 17,
+                      color: scheme.primary,
+                    ),
+            ),
+          const SizedBox(width: 2),
+          ExcludeSemantics(
+            child: Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: inset, shape: BoxShape.circle),
+              child: AnimatedRotation(
+                turns: expanded ? 0.5 : 0,
+                duration: const Duration(milliseconds: 160),
+                child: prism.GlyphIcon(
+                  prism.Glyphs.caretDown,
+                  size: 15,
+                  fill: 1,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

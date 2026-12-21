@@ -10,6 +10,87 @@
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
   <link rel="manifest" href="manifest.json">
   <title>FlDash</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --fd-primary: #0288d1;
+      --fd-secondary: #00b0ff;
+      --fd-bg: #f5f5f5;
+      --fd-surface: #ffffff;
+      --fd-text: #000000;
+      --fd-text-secondary: rgba(0, 0, 0, 0.6);
+      --fd-divider: rgba(0, 0, 0, 0.12);
+      --fd-subtle-fill: rgba(0, 0, 0, 0.03);
+      --fd-kbd-bg: #eeeeee;
+      --fd-kbd-fg: #000000;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --fd-primary: #0288d1;
+      --fd-secondary: #00b0ff;
+      --fd-bg: #0f0f0f;
+      --fd-surface: #212121;
+      --fd-text: #ffffff;
+      --fd-text-secondary: rgba(255, 255, 255, 0.7);
+      --fd-divider: rgba(255, 255, 255, 0.12);
+      --fd-subtle-fill: rgba(255, 255, 255, 0.03);
+      --fd-kbd-bg: #333333;
+      --fd-kbd-fg: #ffffff;
+    }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background-color: var(--fd-bg);
+      background-image: var(--fd-bg-image, none);
+      background-size: cover;
+      background-position: center;
+      background-attachment: fixed;
+      color: var(--fd-text);
+    }
+    a { color: var(--fd-primary); }
+    kbd {
+      background: var(--fd-kbd-bg);
+      color: var(--fd-kbd-fg);
+      border-radius: 4px;
+      padding: 2px 6px;
+    }
+    pre, code { background: var(--fd-subtle-fill); }
+    :root[data-theme="dark"] pre,
+    :root[data-theme="dark"] code {
+      color: #ffffff;
+      text-shadow: 0 1px #000;
+    }
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+    :root[data-theme="dark"] img.fd-invert-dark {
+      filter: invert(1);
+    }
+  </style>
+  <script>
+    (function () {
+      try {
+        var stored = localStorage.getItem('fldash.theme') || 'system';
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var dark = stored === 'dark' || (stored !== 'light' && prefersDark);
+        var mode = dark ? 'dark' : 'light';
+        var root = document.documentElement;
+        root.setAttribute('data-theme', mode);
+        root.style.colorScheme = mode;
+        var cfg = window.FLDASH_CONFIG || window.FLDASH_THEME;
+        var pal = cfg && (cfg.theme ? cfg.theme[mode] : cfg[mode]);
+        if (pal && pal.background) root.style.setProperty('--fd-bg', pal.background);
+        if (pal && pal.surface) root.style.setProperty('--fd-surface', pal.surface);
+        if (pal && pal.primary) root.style.setProperty('--fd-primary', pal.primary);
+        if (pal && pal.secondary) root.style.setProperty('--fd-secondary', pal.secondary);
+        var bg = cfg && cfg.background;
+        var bgUrl = typeof bg === 'string' ? bg : (bg && (bg[mode] || bg.light || bg.dark));
+        if (bgUrl) root.style.setProperty('--fd-bg-image', 'url("' + bgUrl.replace(/"/g, '\\"') + '")');
+      } catch (_) {}
+    })();
+  </script>
 </head>
 <body>
   <script src="flutter_bootstrap.js" async></script>

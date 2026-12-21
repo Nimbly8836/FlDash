@@ -142,13 +142,8 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
     if (mounted) setState(() => _selecting.remove(group));
   }
 
-  Widget _grid(
-    List<ProxyNode> nodes, {
-    String? group,
-    Json? details,
-    List<Widget> actions = const [],
-  }) {
-    if (nodes.isEmpty && actions.isEmpty) {
+  Widget _grid(List<ProxyNode> nodes, {String? group, Json? details}) {
+    if (nodes.isEmpty) {
       return const SliverToBoxAdapter(
         child: PageMessage('没有匹配的节点', glyph: AppGlyphs.proxies),
       );
@@ -168,10 +163,9 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
           mainAxisSpacing: 8,
           crossAxisSpacing: 8,
         ),
-        itemCount: nodes.length + actions.length,
+        itemCount: nodes.length,
         itemBuilder: (_, i) {
-          if (i < actions.length) return actions[i];
-          final n = nodes[i - actions.length];
+          final n = nodes[i];
           return _ProxyCard(
             proxy: n,
             selected: details?['now'] == n.name,
@@ -207,6 +201,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
     final groupMembers = members(active);
     final chain = resolveProxyChain(entries, active);
     final scheme = prism.Theme.of(context).colorScheme;
+    final testing = _busyGroups.contains(active);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -214,6 +209,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
           height: 46,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
+            physics: const ClampingScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
             itemCount: visibleGroups.length,
             separatorBuilder: (_, _) => const SizedBox(width: 8),
@@ -228,22 +224,54 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          padding: const EdgeInsets.fromLTRB(14, 0, 12, 8),
+          child: Row(
             children: [
-              prism.TonalChip(
-                label: '${details['type'] ?? ''}',
-                color: prism.SurfaceLevel.block.colorOf(scheme),
-                foregroundColor: scheme.onSurfaceVariant,
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    prism.TonalChip(
+                      label: '${details['type'] ?? ''}',
+                      color: prism.SurfaceLevel.block.colorOf(scheme),
+                      foregroundColor: scheme.onSurfaceVariant,
+                    ),
+                    if (chain.isNotEmpty)
+                      prism.TonalChip(
+                        label: chain.join(' → '),
+                        color: scheme.primaryContainer,
+                        foregroundColor: scheme.onPrimaryContainer,
+                      ),
+                  ],
+                ),
               ),
-              if (chain.isNotEmpty)
-                prism.TonalChip(
-                  label: chain.join(' → '),
-                  color: scheme.primaryContainer,
-                  foregroundColor: scheme.onPrimaryContainer,
+              if ('${details['fixed'] ?? ''}'.isNotEmpty)
+                prism.IconButton(
+                  tooltip: '恢复自动选择',
+                  onPressed: _selecting.contains(active)
+                      ? null
+                      : () => _select(active, null),
+                  icon: prism.GlyphIcon(
+                    prism.Glyphs.pin,
+                    size: 16,
+                    color: scheme.primary,
+                  ),
+                ),
+              if (details['type'] != 'Relay')
+                prism.IconButton(
+                  tooltip: testing ? '测速中…' : '整组测速',
+                  onPressed: testing
+                      ? null
+                      : () => _testGroup(active, groupMembers),
+                  icon: testing
+                      ? const prism.ActivityIndicator(size: 16)
+                      : prism.GlyphIcon(
+                          AppGlyphs.speed,
+                          size: 18,
+                          color: scheme.primary,
+                        ),
                 ),
             ],
           ),
@@ -258,7 +286,6 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
                 ),
                 group: active,
                 details: details,
-                actions: _groupActions(active, details, groupMembers),
               ),
             ],
           ),
@@ -266,27 +293,6 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
       ],
     );
   }
-
-  List<Widget> _groupActions(
-    String g,
-    Json details,
-    List<ProxyNode> groupMembers,
-  ) => [
-    if (details['type'] != 'Relay')
-      _GroupAction(
-        label: _busyGroups.contains(g) ? '测速中…' : '整组测速',
-        onPressed: _busyGroups.contains(g)
-            ? null
-            : () => _testGroup(g, groupMembers),
-        glyph: AppGlyphs.speed,
-      ),
-    if ('${details['fixed'] ?? ''}'.isNotEmpty)
-      _GroupAction(
-        label: '恢复自动选择',
-        onPressed: _selecting.contains(g) ? null : () => _select(g, null),
-        glyph: prism.Glyphs.pin,
-      ),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -584,6 +590,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
         Expanded(
           child: TabBarView(
             controller: _tabs,
+            physics: const NeverScrollableScrollPhysics(),
             children: [
               DataView(
                 source,
@@ -601,6 +608,10 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
                         groups: visibleGroups,
                         terms: _terms,
                         delayOf: groupDelay,
+                        isTestingGroup: _busyGroups.contains,
+                        onTestGroup: (g) => _testGroup(g, members(g)),
+                        onUnfixGroup: (g) =>
+                            _selecting.contains(g) ? null : _select(g, null),
                         memberSliver: (g) => _grid(
                           apply(
                             members(g),
@@ -608,11 +619,6 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
                           ),
                           group: g,
                           details: entries[g] as Json,
-                          actions: _groupActions(
-                            g,
-                            entries[g] as Json,
-                            members(g),
-                          ),
                         ),
                       ),
               ),
@@ -633,39 +639,6 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
           ),
         ),
       ],
-    );
-  }
-}
-
-class _GroupAction extends StatelessWidget {
-  const _GroupAction({
-    required this.label,
-    required this.glyph,
-    required this.onPressed,
-  });
-  final String label;
-  final prism.Glyph glyph;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = prism.Theme.of(context).colorScheme;
-    return prism.Card(
-      radius: prism.AppCorner.lg,
-      onPressed: onPressed,
-      fill: prism.SurfaceLevel.block.colorOf(colors),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        spacing: 4,
-        children: [
-          prism.GlyphIcon(glyph, size: 20, color: colors.primary),
-          Text(
-            label,
-            style: prism.AppTextStyle.footnote.of(context, emphasized: true),
-          ),
-        ],
-      ),
     );
   }
 }
