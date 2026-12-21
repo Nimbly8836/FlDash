@@ -148,8 +148,7 @@ class ThemeBlindsTransitionState extends State<ThemeBlindsTransition>
   bool _capturing = false;
 
   void _handleStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed ||
-        status == AnimationStatus.dismissed) {
+    if (status == AnimationStatus.completed) {
       _disposeSnapshot();
     }
   }
@@ -219,7 +218,7 @@ class ThemeBlindsTransitionState extends State<ThemeBlindsTransition>
       return;
     }
 
-    _controller.stop();
+    _controller.reset();
     final previous = _snapshot;
     _snapshot = captured;
     _origin = origin;
@@ -233,22 +232,22 @@ class ThemeBlindsTransitionState extends State<ThemeBlindsTransition>
   Widget build(BuildContext context) {
     final live = RepaintBoundary(key: _boundaryKey, child: widget.child);
     final snapshot = _snapshot;
-    if (snapshot == null) return live;
     return Stack(
       fit: StackFit.expand,
       children: [
-        Positioned.fill(
-          child: IgnorePointer(
-            child: RawImage(image: snapshot, fit: BoxFit.fill),
+        if (snapshot != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: RawImage(image: snapshot, fit: BoxFit.fill),
+            ),
           ),
-        ),
         AnimatedBuilder(
           animation: _controller,
           builder: (context, child) => ClipPath(
-            clipper: _BlindsClipper(
-              progress: _controller.value,
-              origin: _origin,
-            ),
+            clipBehavior: _snapshot == null ? Clip.none : Clip.antiAlias,
+            clipper: _snapshot == null
+                ? null
+                : _BlindsClipper(progress: _controller.value, origin: _origin),
             child: child,
           ),
           child: live,

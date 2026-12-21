@@ -144,4 +144,54 @@ void main() {
       expect(tiny.bands, 6);
     },
   );
+
+  testWidgets(
+    'ThemeBlindsTransition animates on repeated toggles, not only first',
+    (tester) async {
+      final blindsKey = GlobalKey<ThemeBlindsTransitionState>();
+      var dark = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) => ThemeBlindsTransition(
+              key: blindsKey,
+              child: ColoredBox(
+                color: dark ? const Color(0xff0f0f0f) : const Color(0xfff5f5f5),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      for (var round = 0; round < 3; round++) {
+        await tester.runAsync(() async {
+          await blindsKey.currentState!.toggleTheme(
+            originRect: const Rect.fromLTWH(100, 20, 40, 40),
+            onApply: () => dark = !dark,
+          );
+        });
+        await tester.pump();
+        expect(
+          find.byType(RawImage),
+          findsOneWidget,
+          reason: 'snapshot should be visible at start of toggle #$round',
+        );
+        await tester.pump(const Duration(milliseconds: 410));
+        expect(
+          find.byType(RawImage),
+          findsOneWidget,
+          reason: 'snapshot should still animate mid-way on toggle #$round',
+        );
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(
+          find.byType(RawImage),
+          findsNothing,
+          reason:
+              'snapshot should be disposed after completion of toggle #$round',
+        );
+      }
+    },
+  );
 }
