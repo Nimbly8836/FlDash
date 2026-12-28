@@ -265,7 +265,7 @@ rules:
             page.set_viewport_size({'width': 1200, 'height': 850})
             nav('代理')
 
-            expect(button('策略组', exact=True)).to_be_visible()
+            expect(button('代理组', exact=True)).to_be_visible()
             expect(page.get_by_role('textbox', name='搜索组、节点或提供者（空格分词）')).to_have_count(0)
             expect(page.get_by_role('tablist')).to_have_count(0)
             expect(button('DIRECT DIRECT Direct')).to_have_count(0)
@@ -276,9 +276,9 @@ rules:
             page.keyboard.type('not-a-node provider', delay=20)
             expect(button('Provider node Provider node Http')).to_be_visible()
             expect(button('测试策略组，DIRECT，Selector')).to_have_count(0)
-            view('策略组', '代理提供者')
+            view('代理组', '代理提供者')
             expect(button('更新 smoke-nodes')).to_be_visible()
-            view('代理提供者', '策略组')
+            view('代理提供者', '代理组')
             button('结束搜索').click()
             expect(button('测试策略组，DIRECT，Selector')).to_be_visible()
             page.screenshot(path=ROOT / 'build/proxy-groups-light.png')
@@ -289,11 +289,11 @@ rules:
             page.wait_for_timeout(800)
             page.screenshot(path=ROOT / 'build/proxy-groups-mobile-dark.png')
             page.set_viewport_size({'width': 1200, 'height': 850})
-            view('策略组', '节点')
+            view('代理组', '节点')
             expect(button('DIRECT DIRECT Direct')).to_be_visible()
             expect(button('测试策略组 测试策略组 Selector')).to_have_count(0)
             mutation('GET', 'proxies/DIRECT/delay', button('DIRECT DIRECT Direct').click)
-            view('节点', '策略组')
+            view('节点', '代理组')
             group_header = button('测试策略组，DIRECT，Selector')
             header_before = group_header.bounding_box()
             group_test = button('整组测速', exact=True).first
@@ -317,7 +317,7 @@ rules:
             mutation('GET', 'providers/proxies/smoke-nodes/Provider%20node/healthcheck',
                      lambda: button('Provider node Provider node Http').get_by_role('button', name='测速').click(),
                      expected_status=503)
-            view('策略组', '代理提供者')
+            view('代理组', '代理提供者')
             expect(button('更新 smoke-nodes')).to_be_visible()
             expect(button('测试策略组，REJECT，Selector')).to_have_count(0)
             mutation('PUT', 'providers/proxies/smoke-nodes', button('更新 smoke-nodes').click)

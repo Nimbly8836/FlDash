@@ -22,7 +22,7 @@ class ProxiesPage extends ConsumerStatefulWidget {
 
 class _ProxiesPageState extends ConsumerState<ProxiesPage>
     with SingleTickerProviderStateMixin {
-  static const _sections = ['策略组', '节点', '代理提供者'];
+  static const _sections = ['代理组', '节点', '代理提供者'];
   late final TabController _tabs;
   int _section = 0;
   bool _searching = false;
@@ -192,7 +192,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
     List<ProxyNode> Function(Iterable<ProxyNode>, List<String>) apply,
   ) {
     if (visibleGroups.isEmpty) {
-      return const PageMessage('没有匹配的策略组', glyph: AppGlyphs.nodeGroup);
+      return const PageMessage('没有匹配的代理组', glyph: AppGlyphs.nodeGroup);
     }
     final active = visibleGroups.contains(_selectedTabGroup)
         ? _selectedTabGroup!
@@ -337,7 +337,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
     final kinds = {
       for (final g in groups)
         g: (entries[g]['all'] as List).any((n) => entries[n]?['all'] is List)
-            ? '策略组'
+            ? '嵌套组'
             : '节点组',
     };
     final kind = kinds.values.toSet().length > 1 ? _kind : '全部';
@@ -457,7 +457,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
                   if (_section == 0)
                     prism.PopupMenuItem(
                       glyph: AppGlyphs.dashboard,
-                      label: '策略组视图',
+                      label: '代理组视图',
                       detail: _tabLayout ? '标签页' : '折叠列表',
                       subItems: [
                         prism.PopupMenuItem(
@@ -484,7 +484,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
                       label: '分组筛选',
                       detail: kind,
                       subItems: [
-                        for (final k in ['全部', '策略组', '节点组'])
+                        for (final k in ['全部', '嵌套组', '节点组'])
                           prism.PopupMenuItem(
                             label: k,
                             detail:
@@ -544,7 +544,7 @@ class _ProxiesPageState extends ConsumerState<ProxiesPage>
                   if (_section == 0 && (hasHidden || _showHidden))
                     prism.PopupMenuItem(
                       glyph: AppGlyphs.nodeGroup,
-                      label: '显示隐藏策略组',
+                      label: '显示隐藏代理组',
                       checked: _showHidden,
                       onPressed: () => setState(() {
                         _showHidden = !_showHidden;

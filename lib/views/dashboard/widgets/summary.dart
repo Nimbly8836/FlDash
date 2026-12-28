@@ -81,14 +81,14 @@ class ProxyGroupsSummaryCard extends ConsumerWidget {
     final groups = orderedProxyGroups(entries);
     return DashboardCard(
       onTap: open,
-      semanticLabel: '查看策略组',
+      semanticLabel: '查看代理组',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 10,
         children: [
           DashboardCardHeader(
             glyph: AppGlyphs.nodeGroup,
-            title: '策略组',
+            title: '代理组',
             chevron: true,
             trailing: [
               if (source?.hasValue == true)
@@ -101,12 +101,12 @@ class ProxyGroupsSummaryCard extends ConsumerWidget {
           if (groups.isEmpty)
             Text(
               !online
-                  ? '连接 Controller 后显示策略组'
+                  ? '连接 Controller 后显示代理组'
                   : source!.isLoading
                   ? '正在读取…'
                   : source.hasError
-                  ? '无法读取策略组'
-                  : '没有策略组',
+                  ? '无法读取代理组'
+                  : '没有代理组',
               style: DashboardText.label(context),
             ),
           for (final name in groups.take(3))

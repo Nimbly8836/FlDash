@@ -293,7 +293,6 @@ class _ShellState extends ConsumerState<_Shell> {
     );
     final desktop = MediaQuery.sizeOf(context).width >= 700;
     final settings = _index == _nav.length - 1;
-    final customHeader = _index >= 1 && _index <= 4 && online != null;
     final status = version.isLoading
         ? '连接中'
         : online == null
@@ -361,32 +360,52 @@ class _ShellState extends ConsumerState<_Shell> {
         ],
       ),
     );
+    Widget withDefaultHeader(Widget child) => Column(
+      children: [
+        header(
+          Text(
+            _nav[_index].$1,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: prism.AppTextStyle.title2.of(context, emphasized: true),
+          ),
+          const [],
+        ),
+        Expanded(child: child),
+      ],
+    );
     final Widget page = switch (_index) {
-      0 => DashboardPage(
-        editController: _edit,
-        openGroups: () => _selectPage(1),
-        openConnections: () => _selectPage(2),
+      0 => withDefaultHeader(
+        DashboardPage(
+          editController: _edit,
+          openGroups: () => _selectPage(1),
+          openConnections: () => _selectPage(2),
+        ),
       ),
-      5 => SettingsPage(
-        theme: widget.theme,
-        effectiveDark: widget.effectiveDark,
-        seed: widget.seed,
-        background: widget.userBackground,
-        onTheme: widget.onTheme,
-        onSeed: widget.onSeed,
-        onBackground: widget.onBackground,
+      5 => withDefaultHeader(
+        SettingsPage(
+          theme: widget.theme,
+          effectiveDark: widget.effectiveDark,
+          seed: widget.seed,
+          background: widget.userBackground,
+          onTheme: widget.onTheme,
+          onSeed: widget.onSeed,
+          onBackground: widget.onBackground,
+        ),
       ),
-      _ when online == null => PageMessage(
-        version.isLoading
-            ? '正在连接 Mihomo…'
-            : '${version.error ?? '未连接 Controller'}',
-        glyph: version.isLoading ? null : AppGlyphs.link,
-        action: version.isLoading
-            ? const prism.ActivityIndicator.page()
-            : prism.FilledButton(
-                onPressed: _edit,
-                child: const Text('设置 Controller'),
-              ),
+      _ when online == null => withDefaultHeader(
+        PageMessage(
+          version.isLoading
+              ? '正在连接 Mihomo…'
+              : '${version.error ?? '未连接 Controller'}',
+          glyph: version.isLoading ? null : AppGlyphs.link,
+          action: version.isLoading
+              ? const prism.ActivityIndicator.page()
+              : prism.FilledButton(
+                  onPressed: _edit,
+                  child: const Text('设置 Controller'),
+                ),
+        ),
       ),
       1 => ProxiesPage(header: header, searchTrigger: _searchTrigger),
       2 => ConnectionsPage(header: header, searchTrigger: _searchTrigger),
@@ -440,60 +459,29 @@ class _ShellState extends ConsumerState<_Shell> {
                     ],
                   ),
                 Expanded(
-                  child: Column(
-                    children: [
-                      if (!customHeader)
-                        header(
-                          Text(
-                            _nav[_index].$1,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: prism.AppTextStyle.title2.of(
-                              context,
-                              emphasized: true,
-                            ),
-                          ),
-                          const [],
-                        ),
-                      Expanded(
-                        child: KeyedSubtree(
-                          key: ObjectKey(controller),
-                          child: AnimatedSwitcher(
-                            duration: MediaQuery.disableAnimationsOf(context)
-                                ? Duration.zero
-                                : const Duration(milliseconds: 220),
-                            transitionBuilder: (child, animation) =>
-                                FadeTransition(
-                                  opacity: animation,
-                                  child: ScaleTransition(
-                                    scale: Tween(
-                                      begin: .985,
-                                      end: 1.0,
-                                    ).animate(animation),
-                                    child: child,
-                                  ),
-                                ),
-                            layoutBuilder: (current, previous) => Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                for (final page in previous)
-                                  IgnorePointer(
-                                    child: ExcludeSemantics(child: page),
-                                  ),
-                                ?current,
-                              ],
-                            ),
-                            child: KeyedSubtree(
-                              key: ValueKey((
-                                _index,
-                                settings || _index == 0 ? null : online,
-                              )),
-                              child: page,
-                            ),
-                          ),
-                        ),
+                  child: KeyedSubtree(
+                    key: ObjectKey(controller),
+                    child: prism.PageTransitionSwitcher(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 340),
+                      layoutBuilder: (entries) =>
+                          Stack(fit: StackFit.expand, children: entries),
+                      transitionBuilder:
+                          (child, primaryAnimation, secondaryAnimation) =>
+                              _PageFadeThrough(
+                                primaryAnimation: primaryAnimation,
+                                secondaryAnimation: secondaryAnimation,
+                                child: RepaintBoundary(child: child),
+                              ),
+                      child: KeyedSubtree(
+                        key: ValueKey((
+                          _index,
+                          settings || _index == 0 ? null : online,
+                        )),
+                        child: page,
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ],
@@ -518,6 +506,92 @@ class _ShellState extends ConsumerState<_Shell> {
                     onDestinationSelected: _selectPage,
                   ),
                 ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PageFadeThrough extends StatelessWidget {
+  const _PageFadeThrough({
+    required this.primaryAnimation,
+    required this.secondaryAnimation,
+    required this.child,
+  });
+
+  final Animation<double> primaryAnimation;
+  final Animation<double> secondaryAnimation;
+  final Widget child;
+
+  static final _fadeIn = TweenSequence<double>([
+    TweenSequenceItem(tween: ConstantTween(0.0), weight: 26),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 0.0,
+        end: 1.0,
+      ).chain(CurveTween(curve: const Cubic(0.0, 0.0, 0.2, 1.0))),
+      weight: 74,
+    ),
+  ]);
+
+  static final _scaleIn = TweenSequence<double>([
+    TweenSequenceItem(tween: ConstantTween(0.98), weight: 26),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 0.98,
+        end: 1.0,
+      ).chain(CurveTween(curve: const Cubic(0.0, 0.0, 0.2, 1.0))),
+      weight: 74,
+    ),
+  ]);
+
+  static final _slideIn = TweenSequence<Offset>([
+    TweenSequenceItem(tween: ConstantTween(const Offset(0, 0.012)), weight: 26),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: const Offset(0, 0.012),
+        end: Offset.zero,
+      ).chain(CurveTween(curve: const Cubic(0.0, 0.0, 0.2, 1.0))),
+      weight: 74,
+    ),
+  ]);
+
+  static final _fadeOut = TweenSequence<double>([
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 1.0,
+        end: 0.0,
+      ).chain(CurveTween(curve: const Cubic(0.4, 0.0, 1.0, 1.0))),
+      weight: 32,
+    ),
+    TweenSequenceItem(tween: ConstantTween(0.0), weight: 68),
+  ]);
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: secondaryAnimation,
+      builder: (context, child) {
+        final leaving = secondaryAnimation.value > 0;
+        return IgnorePointer(
+          ignoring: leaving,
+          child: ExcludeSemantics(
+            excluding: leaving,
+            child: FadeTransition(
+              opacity: _fadeOut.animate(secondaryAnimation),
+              child: child,
+            ),
+          ),
+        );
+      },
+      child: FadeTransition(
+        opacity: _fadeIn.animate(primaryAnimation),
+        child: SlideTransition(
+          position: _slideIn.animate(primaryAnimation),
+          child: ScaleTransition(
+            scale: _scaleIn.animate(primaryAnimation),
+            child: child,
+          ),
         ),
       ),
     );

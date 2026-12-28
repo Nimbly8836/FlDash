@@ -48,6 +48,7 @@ class _ProxyGroupsState extends State<ProxyGroups> {
   Widget build(BuildContext context) {
     final entries = widget.entries, terms = widget.terms;
     final groups = widget.groups;
+    final scheme = prism.Theme.of(context).colorScheme;
     bool forced(String n) =>
         terms.isNotEmpty &&
         !proxyMatch(n, terms) &&
@@ -66,9 +67,9 @@ class _ProxyGroupsState extends State<ProxyGroups> {
       builder: (context, size) {
         final columns = size.maxWidth >= 610 && terms.isEmpty ? 2 : 1;
         final rowHeight =
-            64.0 * MediaQuery.textScalerOf(context).scale(1).clamp(1, 2);
+            68.0 * MediaQuery.textScalerOf(context).scale(1).clamp(1, 2);
         return groups.isEmpty
-            ? const PageMessage('没有匹配的策略组')
+            ? const PageMessage('没有匹配的代理组')
             : CustomScrollView(
                 slivers: [
                   for (var i = 0; i < groups.length; i += columns) ...[
@@ -79,7 +80,7 @@ class _ProxyGroupsState extends State<ProxyGroups> {
                           height: rowHeight,
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
-                            spacing: 14,
+                            spacing: 12,
                             children: [
                               for (final n in groups.skip(i).take(columns))
                                 Expanded(
@@ -113,7 +114,57 @@ class _ProxyGroupsState extends State<ProxyGroups> {
                       ),
                     ),
                     for (final n in groups.skip(i).take(columns))
-                      if (open(n)) widget.memberSliver(n),
+                      if (open(n)) ...[
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 12, 6),
+                            child: Row(
+                              spacing: 8,
+                              children: [
+                                Container(
+                                  width: 3,
+                                  height: 14,
+                                  decoration: BoxDecoration(
+                                    color: scheme.primary,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                ),
+                                Flexible(
+                                  child: Text(
+                                    n,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: prism.AppTextStyle.footnote
+                                        .of(context, emphasized: true)
+                                        .copyWith(color: scheme.primary),
+                                  ),
+                                ),
+                                Text(
+                                  '${(entries[n]['all'] as List).length} 个节点',
+                                  style: prism.AppTextStyle.caption1
+                                      .of(context)
+                                      .copyWith(color: scheme.onSurfaceVariant),
+                                ),
+                                const Spacer(),
+                                prism.TextButton(
+                                  onPressed: () => toggle(n),
+                                  style: prism.ButtonStyle(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    foregroundColor: WidgetStatePropertyAll(
+                                      scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  child: const Text('收起'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        widget.memberSliver(n),
+                      ],
                   ],
                 ],
               );
@@ -149,14 +200,13 @@ class _GroupHeader extends StatelessWidget {
     final scheme = prism.Theme.of(context).colorScheme;
     final chain = resolveProxyChain(entries, name);
     final now = details['now'] as String? ?? '';
+    final count = (details['all'] as List).length;
     final subtitle = chain.length > 1
         ? chain.join(' → ')
         : now.isEmpty
-        ? '${(details['all'] as List).length} 个成员'
+        ? '$count 个成员'
         : now;
-    final semanticSubtitle = now.isEmpty
-        ? '${(details['all'] as List).length} 个成员'
-        : now;
+    final semanticSubtitle = now.isEmpty ? '$count 个成员' : now;
     final type = details['type'] as String? ?? '';
     final iconUrl = details['icon'] as String? ?? '';
     final inset = prism.SurfaceLevel.block.colorOf(scheme);
@@ -164,12 +214,30 @@ class _GroupHeader extends StatelessWidget {
       name.characters.take(1).toString().toUpperCase(),
       style: prism.AppTextStyle.callout
           .of(context, emphasized: true)
-          .copyWith(color: scheme.onSurface),
+          .copyWith(color: expanded ? scheme.primary : scheme.onSurface),
     );
     final hasNetworkIcon =
         iconUrl.startsWith('http://') || iconUrl.startsWith('https://');
+    final shape = prism.AppShape.all(prism.AppCorner.xl).copyWith(
+      side: expanded
+          ? BorderSide(color: scheme.primary, width: 1.5)
+          : BorderSide.none,
+    );
+    final delayText = testing
+        ? '测速中'
+        : delay == null
+        ? '测速'
+        : delay! < 0
+        ? '超时'
+        : '$delay ms';
+    final delayForeground = testing
+        ? scheme.primary
+        : delay == null
+        ? scheme.primary
+        : scheme.delayColor(delay) ?? scheme.onSurfaceVariant;
+
     return prism.Card(
-      radius: prism.AppCorner.xl,
+      shape: shape,
       fill: prism.SurfaceLevel.card.colorOf(scheme),
       isSelected: expanded,
       onPressed: toggle,
@@ -191,7 +259,7 @@ class _GroupHeader extends StatelessWidget {
                     alignment: Alignment.center,
                     clipBehavior: Clip.antiAlias,
                     decoration: ShapeDecoration(
-                      color: inset,
+                      color: expanded ? scheme.primaryContainer : inset,
                       shape: prism.AppShape.all(14),
                     ),
                     child: hasNetworkIcon
@@ -207,18 +275,31 @@ class _GroupHeader extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Tooltip(
-                      message: '$name\n$subtitle',
+                      message: '$name ($type)\n$subtitle · $count 个节点',
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: prism.AppTextStyle.callout
-                                .of(context, emphasized: true)
-                                .copyWith(color: scheme.onSurface),
+                          Row(
+                            spacing: 6,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: prism.AppTextStyle.callout
+                                      .of(context, emphasized: true)
+                                      .copyWith(color: scheme.onSurface),
+                                ),
+                              ),
+                              if (type.isNotEmpty)
+                                prism.TonalChip(
+                                  label: type,
+                                  color: inset,
+                                  foregroundColor: scheme.onSurfaceVariant,
+                                ),
+                            ],
                           ),
                           const SizedBox(height: 2),
                           Text(
@@ -233,27 +314,11 @@ class _GroupHeader extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  if (delay != null) ...[
-                    Text(
-                      delay! < 0 ? '超时' : '$delay ms',
-                      style: prism.AppTextStyle.caption1
-                          .of(context, emphasized: true)
-                          .toTabular
-                          .copyWith(color: scheme.delayColor(delay)),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  Text(
-                    type,
-                    style: prism.AppTextStyle.caption1
-                        .of(context, emphasized: true)
-                        .copyWith(color: scheme.onSurfaceVariant),
-                  ),
                 ],
               ),
             ),
           ),
+          const SizedBox(width: 6),
           if (onUnfix != null)
             prism.IconButton(
               tooltip: '恢复自动选择',
@@ -265,32 +330,62 @@ class _GroupHeader extends StatelessWidget {
               ),
             ),
           if (onTest != null)
-            prism.IconButton(
-              tooltip: testing ? '测速中…' : '整组测速',
-              onPressed: testing ? null : onTest,
-              icon: testing
-                  ? const prism.ActivityIndicator(size: 16)
-                  : prism.GlyphIcon(
-                      AppGlyphs.speed,
-                      size: 17,
-                      color: scheme.primary,
-                    ),
+            Semantics(
+              button: true,
+              label: testing ? '测速中…' : '整组测速',
+              excludeSemantics: true,
+              child: Tooltip(
+                message: '整组测速',
+                child: prism.Card(
+                  shape: prism.AppShape.full,
+                  fill: inset,
+                  onPressed: testing ? null : onTest,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 4,
+                    children: [
+                      if (testing)
+                        const prism.ActivityIndicator(size: 13)
+                      else
+                        prism.GlyphIcon(
+                          AppGlyphs.speed,
+                          size: 14,
+                          color: delayForeground,
+                        ),
+                      Text(
+                        delayText,
+                        style: prism.AppTextStyle.caption1
+                            .of(context, emphasized: true)
+                            .toTabular
+                            .copyWith(color: delayForeground),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          const SizedBox(width: 2),
+          const SizedBox(width: 6),
           ExcludeSemantics(
             child: Container(
-              width: 30,
-              height: 30,
+              width: 28,
+              height: 28,
               alignment: Alignment.center,
-              decoration: BoxDecoration(color: inset, shape: BoxShape.circle),
+              decoration: BoxDecoration(
+                color: expanded ? scheme.primaryContainer : inset,
+                shape: BoxShape.circle,
+              ),
               child: AnimatedRotation(
                 turns: expanded ? 0.5 : 0,
-                duration: const Duration(milliseconds: 160),
+                duration: const Duration(milliseconds: 180),
                 child: prism.GlyphIcon(
                   prism.Glyphs.caretDown,
-                  size: 15,
+                  size: 14,
                   fill: 1,
-                  color: scheme.onSurface,
+                  color: expanded ? scheme.primary : scheme.onSurfaceVariant,
                 ),
               ),
             ),

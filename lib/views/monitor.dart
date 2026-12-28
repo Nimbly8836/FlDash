@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,6 +32,35 @@ const _connTableColumns = [
   prism.TableColumn('action', '', width: 44, resizable: false),
 ];
 
+const _pageTransitionDelay = Duration(milliseconds: 320);
+const _connPageSize = 50;
+const _rulePageSize = 80;
+const _logPageSize = 60;
+const _logBatchInterval = Duration(milliseconds: 150);
+
+Widget _lazyFooter(
+  BuildContext context, {
+  required int shown,
+  required int total,
+  required VoidCallback onLoadMore,
+}) {
+  final scheme = prism.Theme.of(context).colorScheme;
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
+    child: Center(
+      child: prism.TextButton(
+        onPressed: onLoadMore,
+        child: Text(
+          '已加载 $shown / $total 条 · 点击或继续滚动加载更多',
+          style: prism.AppTextStyle.caption1
+              .of(context)
+              .copyWith(color: scheme.onSurfaceVariant),
+        ),
+      ),
+    ),
+  );
+}
+
 class ConnectionsPage extends ConsumerStatefulWidget {
   const ConnectionsPage({
     super.key,
@@ -48,6 +78,9 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
   String _query = '';
   bool _searching = false;
   bool _paused = false;
+  bool _ready = false;
+  Timer? _readyTimer;
+  int _visibleLimit = _connPageSize;
   Connections? _frozen;
   late bool _tableMode = readSetting('connTableMode') == 'true';
   Map<String, double> _columnOverrides = const {};
@@ -60,6 +93,31 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
   final _history = ListQueue<Json>();
   String _sort = '默认';
   final _closing = <String?>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _readyTimer = Timer(_pageTransitionDelay, () {
+      if (mounted) setState(() => _ready = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _readyTimer?.cancel();
+    super.dispose();
+  }
+
+  void _resetLimit() => _visibleLimit = _connPageSize;
+
+  bool _handleScroll(ScrollNotification notification, int total) {
+    if (_visibleLimit < total &&
+        notification.metrics.pixels >=
+            notification.metrics.maxScrollExtent - 280) {
+      setState(() => _visibleLimit += _connPageSize);
+    }
+    return false;
+  }
 
   @override
   void didUpdateWidget(ConnectionsPage oldWidget) {
@@ -274,17 +332,20 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final liveData = ref.watch(connectionProvider).value;
-    ref.listen(connectionProvider, (before, after) {
-      if (before?.value?.live != true || after.value?.live != true) return;
-      final current = after.value!.rows.map((r) => r['id']).toSet();
-      for (final row in before!.value!.rows) {
-        if (!current.contains(row['id'])) {
-          _history.addFirst(row);
-          if (_history.length > 200) _history.removeLast();
+    final ready = _ready || MediaQuery.disableAnimationsOf(context);
+    final liveData = ready ? ref.watch(connectionProvider).value : null;
+    if (ready) {
+      ref.listen(connectionProvider, (before, after) {
+        if (before?.value?.live != true || after.value?.live != true) return;
+        final current = after.value!.rows.map((r) => r['id']).toSet();
+        for (final row in before!.value!.rows) {
+          if (!current.contains(row['id'])) {
+            _history.addFirst(row);
+            if (_history.length > 200) _history.removeLast();
+          }
         }
-      }
-    });
+      });
+    }
     final data = _paused ? (_frozen ?? liveData) : liveData;
     final rows = _closedTab ? _history.toList() : data?.rows ?? [];
     RegExp? hide;
@@ -371,14 +432,20 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
                     detail: '${data?.rows.length ?? 0}',
                     checked: !_closedTab,
                     glyph: AppGlyphs.connections,
-                    onPressed: () => setState(() => _closedTab = false),
+                    onPressed: () => setState(() {
+                      _closedTab = false;
+                      _resetLimit();
+                    }),
                   ),
                   prism.PopupMenuItem(
                     label: '已关闭连接',
                     detail: '${_history.length}',
                     checked: _closedTab,
                     glyph: AppGlyphs.clock,
-                    onPressed: () => setState(() => _closedTab = true),
+                    onPressed: () => setState(() {
+                      _closedTab = true;
+                      _resetLimit();
+                    }),
                   ),
                 ],
               ),
@@ -425,7 +492,12 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
                   query: _query,
                   initial: _selection,
                 );
-                if (mounted && v != null) setState(() => _selection = v);
+                if (mounted && v != null) {
+                  setState(() {
+                    _selection = v;
+                    _resetLimit();
+                  });
+                }
               },
             ),
             prism.PopupAnchor(
@@ -448,6 +520,7 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
                       onPressed: () => setState(() {
                         _ascending = s == _sort && !_ascending;
                         _sort = s;
+                        _resetLimit();
                       }),
                     ),
                 ],
@@ -498,7 +571,10 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
               autofocus: true,
               hintText: '搜索域名、IP、规则或链路',
               fill: prism.SurfaceLevel.block.colorOf(scheme),
-              onChanged: (q) => setState(() => _query = q.trim().toLowerCase()),
+              onChanged: (q) => setState(() {
+                _query = q.trim().toLowerCase();
+                _resetLimit();
+              }),
             ),
           ),
         Padding(
@@ -533,7 +609,9 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
           ),
         ),
         Expanded(
-          child: !_closedTab && data?.live != true
+          child: !ready
+              ? const Center(child: prism.ActivityIndicator.page())
+              : !_closedTab && data?.live != true
               ? const PageMessage('正在等待连接数据…', glyph: AppGlyphs.connections)
               : filtered.isEmpty
               ? PageMessage(
@@ -555,126 +633,159 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
   ) {
     final scheme = prism.Theme.of(context).colorScheme;
     final inset = prism.SurfaceLevel.block.colorOf(scheme);
-    return prism.PrismListView(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-      gap: 8,
-      itemCount: filtered.length,
-      itemBuilder: (context, index) {
-        final row = filtered[index];
-        final meta = row['metadata'] as Json? ?? {};
-        final id = row['id'] as String;
-        final title = _targetTitle(row);
-        final chains = (row['chains'] as List? ?? []).reversed.join(' → ');
-        final rule = [
-          row['rule'],
-          row['rulePayload'],
-        ].where((e) => e != null && e != '').join(' · ');
-        final speed = _closedTab ? null : data?.speeds[id];
-        final network = '${meta['network'] ?? ''}'.toUpperCase();
-        final process = '${meta['process'] ?? ''}';
-        final age = formatDurationSince(row['start']);
-        final total =
-            '↑ ${dashboardTraffic(number(row['upload']))} · ↓ ${dashboardTraffic(number(row['download']))}';
-        final rate = speed == null
-            ? null
-            : '↑ ${dashboardTraffic(speed.up)}/s · ↓ ${dashboardTraffic(speed.down)}/s';
-        return prism.Card(
-          radius: prism.AppCorner.xl,
-          fill: prism.SurfaceLevel.card.colorOf(scheme),
-          onPressed: () => _openDetails(row, speed),
-          padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 6,
-                  children: [
-                    Row(
-                      spacing: 6,
-                      children: [
-                        if (network.isNotEmpty)
-                          prism.TonalChip(
-                            label: network,
-                            color: network == 'TCP'
-                                ? scheme.primaryContainer
-                                : scheme.secondaryContainer,
-                            foregroundColor: network == 'TCP'
-                                ? scheme.onPrimaryContainer
-                                : scheme.onSecondaryContainer,
-                          ),
-                        Expanded(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: prism.AppTextStyle.subheadline.of(
-                              context,
-                              emphasized: true,
+    final shown = math.min(filtered.length, _visibleLimit);
+    final hasMore = shown < filtered.length;
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) => _handleScroll(n, filtered.length),
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            sliver: prism.SliverPrismList(
+              gap: 8,
+              addAutomaticKeepAlives: false,
+              itemCount: shown,
+              itemBuilder: (context, index) {
+                final row = filtered[index];
+                final meta = row['metadata'] as Json? ?? {};
+                final id = row['id'] as String;
+                final title = _targetTitle(row);
+                final chains = (row['chains'] as List? ?? []).reversed.join(
+                  ' → ',
+                );
+                final rule = [
+                  row['rule'],
+                  row['rulePayload'],
+                ].where((e) => e != null && e != '').join(' · ');
+                final speed = _closedTab ? null : data?.speeds[id];
+                final network = '${meta['network'] ?? ''}'.toUpperCase();
+                final process = '${meta['process'] ?? ''}';
+                final age = formatDurationSince(row['start']);
+                final total =
+                    '↑ ${dashboardTraffic(number(row['upload']))} · ↓ ${dashboardTraffic(number(row['download']))}';
+                final rate = speed == null
+                    ? null
+                    : '↑ ${dashboardTraffic(speed.up)}/s · ↓ ${dashboardTraffic(speed.down)}/s';
+                return prism.Card(
+                  radius: prism.AppCorner.xl,
+                  fill: prism.SurfaceLevel.card.colorOf(scheme),
+                  onPressed: () => _openDetails(row, speed),
+                  padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 6,
+                          children: [
+                            Row(
+                              spacing: 6,
+                              children: [
+                                if (network.isNotEmpty)
+                                  prism.TonalChip(
+                                    label: network,
+                                    color: network == 'TCP'
+                                        ? scheme.primaryContainer
+                                        : scheme.secondaryContainer,
+                                    foregroundColor: network == 'TCP'
+                                        ? scheme.onPrimaryContainer
+                                        : scheme.onSecondaryContainer,
+                                  ),
+                                Expanded(
+                                  child: Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: prism.AppTextStyle.subheadline.of(
+                                      context,
+                                      emphasized: true,
+                                    ),
+                                  ),
+                                ),
+                                if (age.isNotEmpty)
+                                  Text(
+                                    age,
+                                    style: prism.AppTextStyle.caption1
+                                        .of(context)
+                                        .toTabular
+                                        .copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                              ],
                             ),
-                          ),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                if (rule.isNotEmpty)
+                                  prism.TonalChip(
+                                    label: rule,
+                                    color: inset,
+                                    foregroundColor: scheme.onSurfaceVariant,
+                                  ),
+                                if (chains.isNotEmpty)
+                                  prism.TonalChip(
+                                    label: chains,
+                                    color: scheme.primaryContainer.withValues(
+                                      alpha: .65,
+                                    ),
+                                    foregroundColor: scheme.onPrimaryContainer,
+                                  ),
+                                if (process.isNotEmpty)
+                                  prism.TonalChip(
+                                    label: process,
+                                    color: inset,
+                                    foregroundColor: scheme.onSurfaceVariant,
+                                  ),
+                              ],
+                            ),
+                            Text(
+                              rate == null ? total : '$rate  ·  $total',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: prism.AppTextStyle.caption1
+                                  .of(context)
+                                  .toTabular
+                                  .copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ],
                         ),
-                        if (age.isNotEmpty)
-                          Text(
-                            age,
-                            style: prism.AppTextStyle.caption1
-                                .of(context)
-                                .toTabular
-                                .copyWith(color: scheme.onSurfaceVariant),
-                          ),
-                      ],
-                    ),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        if (rule.isNotEmpty)
-                          prism.TonalChip(
-                            label: rule,
-                            color: inset,
-                            foregroundColor: scheme.onSurfaceVariant,
-                          ),
-                        if (chains.isNotEmpty)
-                          prism.TonalChip(
-                            label: chains,
-                            color: scheme.primaryContainer.withValues(
-                              alpha: .65,
-                            ),
-                            foregroundColor: scheme.onPrimaryContainer,
-                          ),
-                        if (process.isNotEmpty)
-                          prism.TonalChip(
-                            label: process,
-                            color: inset,
-                            foregroundColor: scheme.onSurfaceVariant,
-                          ),
-                      ],
-                    ),
-                    Text(
-                      rate == null ? total : '$rate  ·  $total',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: prism.AppTextStyle.caption1
-                          .of(context)
-                          .toTabular
-                          .copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                  ],
-                ),
-              ),
-              if (!_closedTab)
-                prism.IconButton(
-                  tooltip: '关闭连接 $title',
-                  onPressed: _closing.contains(id) ? null : () => _close(id),
-                  icon: _closing.contains(id)
-                      ? const prism.ActivityIndicator(size: 16)
-                      : const prism.GlyphIcon(AppGlyphs.close, size: 16),
-                ),
-            ],
+                      ),
+                      if (!_closedTab)
+                        prism.IconButton(
+                          tooltip: '关闭连接 $title',
+                          onPressed: _closing.contains(id)
+                              ? null
+                              : () => _close(id),
+                          icon: _closing.contains(id)
+                              ? const prism.ActivityIndicator(size: 16)
+                              : const prism.GlyphIcon(
+                                  AppGlyphs.close,
+                                  size: 16,
+                                ),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
-        );
-      },
+          if (hasMore)
+            SliverToBoxAdapter(
+              child: _lazyFooter(
+                context,
+                shown: shown,
+                total: filtered.length,
+                onLoadMore: () =>
+                    setState(() => _visibleLimit += _connPageSize),
+              ),
+            )
+          else
+            const SliverToBoxAdapter(child: SizedBox(height: 12)),
+        ],
+      ),
     );
   }
 
@@ -742,111 +853,133 @@ class _ConnectionsPageState extends ConsumerState<ConnectionsPage> {
               ),
               const SizedBox(height: 6),
               Expanded(
-                child: prism.PrismListView(
-                  gap: 4,
-                  itemCount: filtered.length,
-                  itemBuilder: (context, index) {
-                    final row = filtered[index];
-                    final id = row['id'] as String;
-                    final title = _targetTitle(row);
-                    final meta = row['metadata'] as Json? ?? {};
-                    final network = '${meta['network'] ?? ''}'.toUpperCase();
-                    final chains = (row['chains'] as List? ?? []).reversed.join(
-                      ' → ',
-                    );
-                    final rule = [
-                      row['rule'],
-                      row['rulePayload'],
-                    ].where((e) => e != null && e != '').join(' · ');
-                    final speed = _closedTab ? null : data?.speeds[id];
-                    final rateText = speed == null
-                        ? '—'
-                        : '↑${dashboardTraffic(speed.up)}/s ↓${dashboardTraffic(speed.down)}/s';
-                    final totalText =
-                        '↑${dashboardTraffic(number(row['upload']))} ↓${dashboardTraffic(number(row['download']))}';
-                    final age = formatDurationSince(row['start']);
-                    return prism.Card(
-                      radius: prism.AppCorner.lg,
-                      fill: prism.SurfaceLevel.card.colorOf(scheme),
-                      onPressed: () => _openDetails(row, speed),
-                      child: prism.TableCells(
-                        columns: _connTableColumns,
-                        widths: widths,
-                        height: 46,
-                        inset: inset,
-                        cells: [
-                          Row(
-                            spacing: 6,
-                            children: [
-                              if (network.isNotEmpty)
-                                prism.TonalChip(
-                                  label: network,
-                                  color: network == 'TCP'
-                                      ? scheme.primaryContainer
-                                      : scheme.secondaryContainer,
-                                  foregroundColor: network == 'TCP'
-                                      ? scheme.onPrimaryContainer
-                                      : scheme.onSecondaryContainer,
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: (n) => _handleScroll(n, filtered.length),
+                  child: CustomScrollView(
+                    slivers: [
+                      prism.SliverPrismList(
+                        gap: 4,
+                        addAutomaticKeepAlives: false,
+                        itemCount: math.min(filtered.length, _visibleLimit),
+                        itemBuilder: (context, index) {
+                          final row = filtered[index];
+                          final id = row['id'] as String;
+                          final title = _targetTitle(row);
+                          final meta = row['metadata'] as Json? ?? {};
+                          final network = '${meta['network'] ?? ''}'
+                              .toUpperCase();
+                          final chains = (row['chains'] as List? ?? []).reversed
+                              .join(' → ');
+                          final rule = [
+                            row['rule'],
+                            row['rulePayload'],
+                          ].where((e) => e != null && e != '').join(' · ');
+                          final speed = _closedTab ? null : data?.speeds[id];
+                          final rateText = speed == null
+                              ? '—'
+                              : '↑${dashboardTraffic(speed.up)}/s ↓${dashboardTraffic(speed.down)}/s';
+                          final totalText =
+                              '↑${dashboardTraffic(number(row['upload']))} ↓${dashboardTraffic(number(row['download']))}';
+                          final age = formatDurationSince(row['start']);
+                          return prism.Card(
+                            radius: prism.AppCorner.lg,
+                            fill: prism.SurfaceLevel.card.colorOf(scheme),
+                            onPressed: () => _openDetails(row, speed),
+                            child: prism.TableCells(
+                              columns: _connTableColumns,
+                              widths: widths,
+                              height: 46,
+                              inset: inset,
+                              cells: [
+                                Row(
+                                  spacing: 6,
+                                  children: [
+                                    if (network.isNotEmpty)
+                                      prism.TonalChip(
+                                        label: network,
+                                        color: network == 'TCP'
+                                            ? scheme.primaryContainer
+                                            : scheme.secondaryContainer,
+                                        foregroundColor: network == 'TCP'
+                                            ? scheme.onPrimaryContainer
+                                            : scheme.onSecondaryContainer,
+                                      ),
+                                    Expanded(
+                                      child: Text(
+                                        title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: cellStyle,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              Expanded(
-                                child: Text(
-                                  title,
+                                Text(
+                                  rule.isEmpty ? '—' : rule,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: cellStyle,
+                                  style: numStyle,
                                 ),
-                              ),
-                            ],
-                          ),
-                          Text(
-                            rule.isEmpty ? '—' : rule,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: numStyle,
-                          ),
-                          Text(
-                            chains.isEmpty ? '—' : chains,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: cellStyle.copyWith(color: scheme.primary),
-                          ),
-                          Text(
-                            rateText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: numStyle,
-                          ),
-                          Text(
-                            totalText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: numStyle,
-                          ),
-                          Text(
-                            age.isEmpty ? '—' : age,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: numStyle,
-                          ),
-                          if (_closedTab)
-                            const SizedBox.shrink()
-                          else
-                            prism.IconButton(
-                              tooltip: '关闭连接 $title',
-                              onPressed: _closing.contains(id)
-                                  ? null
-                                  : () => _close(id),
-                              icon: _closing.contains(id)
-                                  ? const prism.ActivityIndicator(size: 14)
-                                  : const prism.GlyphIcon(
-                                      AppGlyphs.close,
-                                      size: 15,
-                                    ),
+                                Text(
+                                  chains.isEmpty ? '—' : chains,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: cellStyle.copyWith(
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                                Text(
+                                  rateText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: numStyle,
+                                ),
+                                Text(
+                                  totalText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: numStyle,
+                                ),
+                                Text(
+                                  age.isEmpty ? '—' : age,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: numStyle,
+                                ),
+                                if (_closedTab)
+                                  const SizedBox.shrink()
+                                else
+                                  prism.IconButton(
+                                    tooltip: '关闭连接 $title',
+                                    onPressed: _closing.contains(id)
+                                        ? null
+                                        : () => _close(id),
+                                    icon: _closing.contains(id)
+                                        ? const prism.ActivityIndicator(
+                                            size: 14,
+                                          )
+                                        : const prism.GlyphIcon(
+                                            AppGlyphs.close,
+                                            size: 15,
+                                          ),
+                                  ),
+                              ],
                             ),
-                        ],
+                          );
+                        },
                       ),
-                    );
-                  },
+                      if (_visibleLimit < filtered.length)
+                        SliverToBoxAdapter(
+                          child: _lazyFooter(
+                            context,
+                            shown: _visibleLimit,
+                            total: filtered.length,
+                            onLoadMore: () =>
+                                setState(() => _visibleLimit += _connPageSize),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -1001,10 +1134,41 @@ class _RulesPageState extends ConsumerState<RulesPage> {
   }
 }
 
-class _RulesView extends ConsumerWidget {
+class _RulesView extends ConsumerStatefulWidget {
   const _RulesView({required this.query, required this.type});
   final String query;
   final String? type;
+
+  @override
+  ConsumerState<_RulesView> createState() => _RulesViewState();
+}
+
+class _RulesViewState extends ConsumerState<_RulesView> {
+  bool _ready = false;
+  Timer? _readyTimer;
+  int _visibleLimit = _rulePageSize;
+
+  @override
+  void initState() {
+    super.initState();
+    _readyTimer = Timer(_pageTransitionDelay, () {
+      if (mounted) setState(() => _ready = true);
+    });
+  }
+
+  @override
+  void didUpdateWidget(_RulesView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.query != widget.query || oldWidget.type != widget.type) {
+      _visibleLimit = _rulePageSize;
+    }
+  }
+
+  @override
+  void dispose() {
+    _readyTimer?.cancel();
+    super.dispose();
+  }
 
   (Color, Color) _proxyColors(prism.ColorScheme scheme, String proxy) {
     final upper = proxy.toUpperCase();
@@ -1018,7 +1182,11 @@ class _RulesView extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final ready = _ready || MediaQuery.disableAnimationsOf(context);
+    if (!ready) {
+      return const Center(child: prism.ActivityIndicator.page());
+    }
     final scheme = prism.Theme.of(context).colorScheme;
     final inset = prism.SurfaceLevel.block.colorOf(scheme);
     return DataView(
@@ -1029,10 +1197,12 @@ class _RulesView extends ConsumerWidget {
         final filtered = rules.indexed
             .where(
               (e) =>
-                  (type == null || type == e.$2['type']) &&
-                  ruleMatches(e.$2, query),
+                  (widget.type == null || widget.type == e.$2['type']) &&
+                  ruleMatches(e.$2, widget.query),
             )
             .toList();
+        final shown = math.min(filtered.length, _visibleLimit);
+        final hasMore = shown < filtered.length;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1047,9 +1217,9 @@ class _RulesView extends ConsumerWidget {
                     color: inset,
                     foregroundColor: scheme.onSurfaceVariant,
                   ),
-                  if (type != null)
+                  if (widget.type != null)
                     prism.TonalChip(
-                      label: '类型：$type',
+                      label: '类型：${widget.type}',
                       color: scheme.primaryContainer,
                       foregroundColor: scheme.onPrimaryContainer,
                     ),
@@ -1059,95 +1229,136 @@ class _RulesView extends ConsumerWidget {
             Expanded(
               child: filtered.isEmpty
                   ? const PageMessage('没有匹配的规则', glyph: AppGlyphs.rules)
-                  : prism.PrismListView(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-                      gap: 6,
-                      itemCount: filtered.length,
-                      itemBuilder: (context, index) {
-                        final (order, rule) = filtered[index];
-                        final payload = '${rule['payload'] ?? ''}';
-                        final ruleType = '${rule['type'] ?? ''}';
-                        final proxy = '${rule['proxy'] ?? ''}';
-                        final size = rule['size'];
-                        final extra = rule['extra'] as Json?;
-                        final hitCount = extra?['hitCount'];
-                        final (pBg, pFg) = _proxyColors(scheme, proxy);
-                        return prism.Card(
-                          radius: prism.AppCorner.lg,
-                          fill: prism.SurfaceLevel.card.colorOf(scheme),
-                          inert: true,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
-                          ),
-                          child: Row(
-                            spacing: 12,
-                            children: [
-                              SizedBox(
-                                width: 36,
-                                child: Text(
-                                  '${order + 1}',
-                                  textAlign: TextAlign.right,
-                                  style: prism.AppTextStyle.caption1
-                                      .of(context)
-                                      .toTabular
-                                      .copyWith(color: scheme.onSurfaceVariant),
-                                ),
-                              ),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  spacing: 5,
-                                  children: [
-                                    Text(
-                                      payload.isEmpty ? ruleType : payload,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: prism.AppTextStyle.subheadline.of(
-                                        context,
-                                        emphasized: true,
-                                      ),
-                                    ),
-                                    Wrap(
-                                      spacing: 6,
-                                      runSpacing: 4,
-                                      children: [
-                                        if (ruleType.isNotEmpty)
-                                          prism.TonalChip(
-                                            label: ruleType,
-                                            color: inset,
-                                            foregroundColor:
-                                                scheme.onSurfaceVariant,
-                                          ),
-                                        if (size is num && size > 0)
-                                          prism.TonalChip(
-                                            label: '$size 条',
-                                            color: inset,
-                                            foregroundColor:
-                                                scheme.onSurfaceVariant,
-                                          ),
-                                        if (hitCount is num && hitCount > 0)
-                                          prism.TonalChip(
-                                            label: '命中 $hitCount',
-                                            color: inset,
-                                            foregroundColor:
-                                                scheme.onSurfaceVariant,
-                                          ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (proxy.isNotEmpty)
-                                prism.TonalChip(
-                                  label: proxy,
-                                  color: pBg,
-                                  foregroundColor: pFg,
-                                ),
-                            ],
-                          ),
-                        );
+                  : NotificationListener<ScrollNotification>(
+                      onNotification: (n) {
+                        if (hasMore &&
+                            n.metrics.pixels >=
+                                n.metrics.maxScrollExtent - 280) {
+                          setState(() => _visibleLimit += _rulePageSize);
+                        }
+                        return false;
                       },
+                      child: CustomScrollView(
+                        slivers: [
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                            sliver: prism.SliverPrismList(
+                              gap: 6,
+                              addAutomaticKeepAlives: false,
+                              itemCount: shown,
+                              itemBuilder: (context, index) {
+                                final (order, rule) = filtered[index];
+                                final payload = '${rule['payload'] ?? ''}';
+                                final ruleType = '${rule['type'] ?? ''}';
+                                final proxy = '${rule['proxy'] ?? ''}';
+                                final size = rule['size'];
+                                final extra = rule['extra'] as Json?;
+                                final hitCount = extra?['hitCount'];
+                                final (pBg, pFg) = _proxyColors(scheme, proxy);
+                                return prism.Card(
+                                  radius: prism.AppCorner.lg,
+                                  fill: prism.SurfaceLevel.card.colorOf(scheme),
+                                  inert: true,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  child: Row(
+                                    spacing: 12,
+                                    children: [
+                                      SizedBox(
+                                        width: 36,
+                                        child: Text(
+                                          '${order + 1}',
+                                          textAlign: TextAlign.right,
+                                          style: prism.AppTextStyle.caption1
+                                              .of(context)
+                                              .toTabular
+                                              .copyWith(
+                                                color: scheme.onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          spacing: 5,
+                                          children: [
+                                            Text(
+                                              payload.isEmpty
+                                                  ? ruleType
+                                                  : payload,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: prism
+                                                  .AppTextStyle
+                                                  .subheadline
+                                                  .of(
+                                                    context,
+                                                    emphasized: true,
+                                                  ),
+                                            ),
+                                            Wrap(
+                                              spacing: 6,
+                                              runSpacing: 4,
+                                              children: [
+                                                if (ruleType.isNotEmpty)
+                                                  prism.TonalChip(
+                                                    label: ruleType,
+                                                    color: inset,
+                                                    foregroundColor:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
+                                                if (size is num && size > 0)
+                                                  prism.TonalChip(
+                                                    label: '$size 条',
+                                                    color: inset,
+                                                    foregroundColor:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
+                                                if (hitCount is num &&
+                                                    hitCount > 0)
+                                                  prism.TonalChip(
+                                                    label: '命中 $hitCount',
+                                                    color: inset,
+                                                    foregroundColor:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (proxy.isNotEmpty)
+                                        prism.TonalChip(
+                                          label: proxy,
+                                          color: pBg,
+                                          foregroundColor: pFg,
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          if (hasMore)
+                            SliverToBoxAdapter(
+                              child: _lazyFooter(
+                                context,
+                                shown: shown,
+                                total: filtered.length,
+                                onLoadMore: () => setState(
+                                  () => _visibleLimit += _rulePageSize,
+                                ),
+                              ),
+                            )
+                          else
+                            const SliverToBoxAdapter(
+                              child: SizedBox(height: 12),
+                            ),
+                        ],
+                      ),
                     ),
             ),
           ],
@@ -1168,21 +1379,32 @@ class LogsPage extends ConsumerStatefulWidget {
   ConsumerState<LogsPage> createState() => _LogsPageState();
 }
 
+typedef _LogEntry = ({String type, String payload, DateTime time});
+
 class _LogsPageState extends ConsumerState<LogsPage> {
-  final _entries = ListQueue<({String type, String payload, DateTime time})>();
+  final _entries = ListQueue<_LogEntry>();
+  final _pending = <_LogEntry>[];
   StreamSubscription<Json?>? _subscription;
+  Timer? _readyTimer;
+  Timer? _flushTimer;
+  bool _ready = false;
   bool _paused = false;
   bool _reconnecting = false;
   bool _searching = false;
   String _query = '';
   String _streamLevel = readSetting('logStreamLevel') ?? 'info';
   String? _filterLevel;
+  int _visibleLimit = _logPageSize;
 
   @override
   void initState() {
     super.initState();
     if (!_logLevels.contains(_streamLevel)) _streamLevel = 'info';
-    _listen();
+    _readyTimer = Timer(_pageTransitionDelay, () {
+      if (!mounted) return;
+      setState(() => _ready = true);
+      if (!_paused) _listen();
+    });
   }
 
   @override
@@ -1191,6 +1413,23 @@ class _LogsPageState extends ConsumerState<LogsPage> {
     if (widget.searchTrigger != oldWidget.searchTrigger) {
       setState(() => _searching = true);
     }
+  }
+
+  void _scheduleFlush() {
+    _flushTimer ??= Timer(_logBatchInterval, _flushPending);
+  }
+
+  void _flushPending() {
+    _flushTimer = null;
+    if (!mounted || _pending.isEmpty) return;
+    setState(() {
+      _reconnecting = false;
+      for (final entry in _pending) {
+        if (_entries.length == 500) _entries.removeFirst();
+        _entries.add(entry);
+      }
+      _pending.clear();
+    });
   }
 
   void _listen() {
@@ -1202,33 +1441,38 @@ class _LogsPageState extends ConsumerState<LogsPage> {
         .listen((data) {
           if (!mounted) return;
           if (data == null) {
-            setState(() => _reconnecting = true);
+            if (!_reconnecting) setState(() => _reconnecting = true);
           } else if (!_paused) {
-            setState(() {
-              _reconnecting = false;
-              if (_entries.length == 500) _entries.removeFirst();
-              final message = '${data['payload'] ?? ''}';
-              _entries.add((
-                type: '${data['type'] ?? 'info'}'.toLowerCase(),
-                payload: message.length > 4096
-                    ? '${message.substring(0, 4096)}…'
-                    : message,
-                time: DateTime.now(),
-              ));
-            });
+            final message = '${data['payload'] ?? ''}';
+            _pending.add((
+              type: '${data['type'] ?? 'info'}'.toLowerCase(),
+              payload: message.length > 4096
+                  ? '${message.substring(0, 4096)}…'
+                  : message,
+              time: DateTime.now(),
+            ));
+            if (_pending.length > 500) {
+              _pending.removeRange(0, _pending.length - 500);
+            }
+            _scheduleFlush();
           }
         });
   }
 
   void _changeStreamLevel(String level) {
     if (level == _streamLevel) return;
-    setState(() => _streamLevel = level);
+    setState(() {
+      _streamLevel = level;
+      _visibleLimit = _logPageSize;
+    });
     writeSetting('logStreamLevel', level);
-    if (!_paused) _listen();
+    if (_ready && !_paused) _listen();
   }
 
   @override
   void dispose() {
+    _readyTimer?.cancel();
+    _flushTimer?.cancel();
     unawaited(_subscription?.cancel());
     super.dispose();
   }
@@ -1296,9 +1540,10 @@ class _LogsPageState extends ConsumerState<LogsPage> {
               onPressed: () {
                 setState(() => _paused = !_paused);
                 if (_paused) {
+                  _pending.clear();
                   unawaited(_subscription?.cancel());
                   _subscription = null;
-                } else {
+                } else if (_ready) {
                   _listen();
                 }
               },
@@ -1310,9 +1555,13 @@ class _LogsPageState extends ConsumerState<LogsPage> {
             ),
             prism.IconButton(
               tooltip: '清空显示日志',
-              onPressed: _entries.isEmpty
+              onPressed: _entries.isEmpty && _pending.isEmpty
                   ? null
-                  : () => setState(_entries.clear),
+                  : () => setState(() {
+                      _pending.clear();
+                      _entries.clear();
+                      _visibleLimit = _logPageSize;
+                    }),
               icon: const prism.GlyphIcon(AppGlyphs.clearAll),
             ),
           ],
@@ -1324,7 +1573,10 @@ class _LogsPageState extends ConsumerState<LogsPage> {
               autofocus: true,
               hintText: '搜索日志内容',
               fill: prism.SurfaceLevel.block.colorOf(scheme),
-              onChanged: (q) => setState(() => _query = q.trim().toLowerCase()),
+              onChanged: (q) => setState(() {
+                _query = q.trim().toLowerCase();
+                _visibleLimit = _logPageSize;
+              }),
             ),
           ),
         Padding(
@@ -1341,15 +1593,19 @@ class _LogsPageState extends ConsumerState<LogsPage> {
                       prism.Chip(
                         label: '全部 (${_entries.length})',
                         selected: _filterLevel == null,
-                        onPressed: () => setState(() => _filterLevel = null),
+                        onPressed: () => setState(() {
+                          _filterLevel = null;
+                          _visibleLimit = _logPageSize;
+                        }),
                       ),
                       for (final lv in _logLevels)
                         prism.Chip(
                           label: lv.toUpperCase(),
                           selected: _filterLevel == lv,
-                          onPressed: () => setState(
-                            () => _filterLevel = _filterLevel == lv ? null : lv,
-                          ),
+                          onPressed: () => setState(() {
+                            _filterLevel = _filterLevel == lv ? null : lv;
+                            _visibleLimit = _logPageSize;
+                          }),
                         ),
                     ],
                   ),
@@ -1368,64 +1624,99 @@ class _LogsPageState extends ConsumerState<LogsPage> {
             ),
           ),
         Expanded(
-          child: filtered.isEmpty
+          child: !_ready
+              ? const Center(child: prism.ActivityIndicator.page())
+              : filtered.isEmpty
               ? const PageMessage('暂无匹配的实时日志', glyph: AppGlyphs.logs)
-              : prism.PrismListView(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-                  gap: 6,
-                  itemCount: filtered.length,
-                  itemBuilder: (context, index) {
-                    final log = filtered[filtered.length - 1 - index];
-                    final (bg, fg) = _levelColors(scheme, log.type);
-                    return prism.Card(
-                      radius: prism.AppCorner.lg,
-                      fill: prism.SurfaceLevel.card.colorOf(scheme),
-                      inert: true,
-                      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 10,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            spacing: 4,
-                            children: [
-                              prism.TonalChip(
-                                label: log.type.toUpperCase(),
-                                color: bg,
-                                foregroundColor: fg,
-                              ),
-                              Text(
-                                formatClockTime(log.time),
-                                style: prism.AppTextStyle.caption2
-                                    .of(context)
-                                    .toTabular
-                                    .copyWith(color: scheme.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                          Expanded(child: ThemeCodeBlock(text: log.payload)),
-                          prism.IconButton(
-                            tooltip: '复制日志',
-                            icon: const prism.GlyphIcon(
-                              AppGlyphs.copy,
-                              size: 15,
-                            ),
-                            onPressed: () {
-                              Clipboard.setData(
-                                ClipboardData(text: log.payload),
-                              );
-                              showFeedback(
-                                context,
-                                '已复制日志',
-                                level: prism.BannerLevel.success,
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                    );
+              : NotificationListener<ScrollNotification>(
+                  onNotification: (n) {
+                    if (_visibleLimit < filtered.length &&
+                        n.metrics.pixels >= n.metrics.maxScrollExtent - 280) {
+                      setState(() => _visibleLimit += _logPageSize);
+                    }
+                    return false;
                   },
+                  child: CustomScrollView(
+                    slivers: [
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                        sliver: prism.SliverPrismList(
+                          gap: 6,
+                          addAutomaticKeepAlives: false,
+                          itemCount: math.min(filtered.length, _visibleLimit),
+                          itemBuilder: (context, index) {
+                            final log = filtered[filtered.length - 1 - index];
+                            final (bg, fg) = _levelColors(scheme, log.type);
+                            return prism.Card(
+                              radius: prism.AppCorner.lg,
+                              fill: prism.SurfaceLevel.card.colorOf(scheme),
+                              inert: true,
+                              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                spacing: 10,
+                                children: [
+                                  Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    spacing: 4,
+                                    children: [
+                                      prism.TonalChip(
+                                        label: log.type.toUpperCase(),
+                                        color: bg,
+                                        foregroundColor: fg,
+                                      ),
+                                      Text(
+                                        formatClockTime(log.time),
+                                        style: prism.AppTextStyle.caption2
+                                            .of(context)
+                                            .toTabular
+                                            .copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                  Expanded(
+                                    child: ThemeCodeBlock(text: log.payload),
+                                  ),
+                                  prism.IconButton(
+                                    tooltip: '复制日志',
+                                    icon: const prism.GlyphIcon(
+                                      AppGlyphs.copy,
+                                      size: 15,
+                                    ),
+                                    onPressed: () {
+                                      Clipboard.setData(
+                                        ClipboardData(text: log.payload),
+                                      );
+                                      showFeedback(
+                                        context,
+                                        '已复制日志',
+                                        level: prism.BannerLevel.success,
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      if (_visibleLimit < filtered.length)
+                        SliverToBoxAdapter(
+                          child: _lazyFooter(
+                            context,
+                            shown: _visibleLimit,
+                            total: filtered.length,
+                            onLoadMore: () =>
+                                setState(() => _visibleLimit += _logPageSize),
+                          ),
+                        )
+                      else
+                        const SliverToBoxAdapter(child: SizedBox(height: 12)),
+                    ],
+                  ),
                 ),
         ),
       ],
